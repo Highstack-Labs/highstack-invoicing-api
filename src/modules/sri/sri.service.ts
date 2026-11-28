@@ -36,6 +36,14 @@ import {
   EmisionEncoladaResponseDto,
 } from './dto';
 import { TIPO_COMPROBANTE_DESCRIPCIONES } from './constants';
+import { TenantContext } from '../../common/tenant/tenant-context';
+import { ESTADOS_RECHAZO } from './services/emision.helpers';
+import type {
+  OpcionesEmision,
+  SriEmisionJob,
+  TipoEmisionJob,
+} from './processors/sri-emision.job';
+import type { ComprobanteRecord } from './interfaces/repository.interface';
 
 @Injectable()
 export class SriService {
@@ -77,18 +85,14 @@ export class SriService {
    * el SRI vuelve a estar disponible.
    */
 
-  async emitirFactura(dto: CreateFacturaDto): Promise<EmisionEncoladaResponseDto | FacturaResponseDto> {
-    const isAsync = this.configService.get<string>('SRI_EMISION_ASYNC') === 'true';
-    if (!isAsync) {
-      return this.facturaService.emitirFactura(dto);
+  async emitirFactura(
+    dto: CreateFacturaDto,
+    opciones?: OpcionesEmision,
+  ): Promise<EmisionEncoladaResponseDto | FacturaResponseDto> {
+    if (!this.emisionAsincrona()) {
+      return this.facturaService.emitirFactura(dto, opciones);
     }
-    const job = await this.emisionQueue.add('emision', { tipo: 'FACTURA', dto });
-    this.logger.log(`Factura encolada con Job ID: ${job.id}`);
-    return {
-      mensaje: 'Factura encolada para emisión asíncrona',
-      jobId: job.id!,
-      estado: 'EN_COLA',
-    };
+    return this.encolar('FACTURA', dto, opciones, 'Factura encolada');
   }
 
   async generarXmlPreview(dto: CreateFacturaDto): Promise<string> {
@@ -109,18 +113,12 @@ export class SriService {
 
   async emitirNotaCredito(
     dto: CreateNotaCreditoDto,
+    opciones?: OpcionesEmision,
   ): Promise<EmisionEncoladaResponseDto | NotaCreditoResponseDto> {
-    const isAsync = this.configService.get<string>('SRI_EMISION_ASYNC') === 'true';
-    if (!isAsync) {
-      return this.notaCreditoService.emitirNotaCredito(dto);
+    if (!this.emisionAsincrona()) {
+      return this.notaCreditoService.emitirNotaCredito(dto, opciones);
     }
-    const job = await this.emisionQueue.add('emision', { tipo: 'NOTA_CREDITO', dto });
-    this.logger.log(`Nota de crédito encolada con Job ID: ${job.id}`);
-    return {
-      mensaje: 'Nota de crédito encolada para emisión asíncrona',
-      jobId: job.id!,
-      estado: 'EN_COLA',
-    };
+    return this.encolar('NOTA_CREDITO', dto, opciones, 'Nota de crédito encolada');
   }
 
   // ==========================================
@@ -129,18 +127,12 @@ export class SriService {
 
   async emitirNotaDebito(
     dto: CreateNotaDebitoDto,
+    opciones?: OpcionesEmision,
   ): Promise<EmisionEncoladaResponseDto | NotaDebitoResponseDto> {
-    const isAsync = this.configService.get<string>('SRI_EMISION_ASYNC') === 'true';
-    if (!isAsync) {
-      return this.notaDebitoService.emitirNotaDebito(dto);
+    if (!this.emisionAsincrona()) {
+      return this.notaDebitoService.emitirNotaDebito(dto, opciones);
     }
-    const job = await this.emisionQueue.add('emision', { tipo: 'NOTA_DEBITO', dto });
-    this.logger.log(`Nota de débito encolada con Job ID: ${job.id}`);
-    return {
-      mensaje: 'Nota de débito encolada para emisión asíncrona',
-      jobId: job.id!,
-      estado: 'EN_COLA',
-    };
+    return this.encolar('NOTA_DEBITO', dto, opciones, 'Nota de débito encolada');
   }
 
   // ==========================================
@@ -149,18 +141,12 @@ export class SriService {
 
   async emitirRetencion(
     dto: CreateRetencionDto,
+    opciones?: OpcionesEmision,
   ): Promise<EmisionEncoladaResponseDto | RetencionResponseDto> {
-    const isAsync = this.configService.get<string>('SRI_EMISION_ASYNC') === 'true';
-    if (!isAsync) {
-      return this.retencionService.emitirRetencion(dto);
+    if (!this.emisionAsincrona()) {
+      return this.retencionService.emitirRetencion(dto, opciones);
     }
-    const job = await this.emisionQueue.add('emision', { tipo: 'RETENCION', dto });
-    this.logger.log(`Retención encolada con Job ID: ${job.id}`);
-    return {
-      mensaje: 'Retención encolada para emisión asíncrona',
-      jobId: job.id!,
-      estado: 'EN_COLA',
-    };
+    return this.encolar('RETENCION', dto, opciones, 'Retención encolada');
   }
 
   // ==========================================
@@ -169,15 +155,36 @@ export class SriService {
 
   async emitirGuiaRemision(
     dto: CreateGuiaRemisionDto,
+    opciones?: OpcionesEmision,
   ): Promise<EmisionEncoladaResponseDto | GuiaRemisionResponseDto> {
-    const isAsync = this.configService.get<string>('SRI_EMISION_ASYNC') === 'true';
-    if (!isAsync) {
-      return this.guiaRemisionService.emitirGuiaRemision(dto);
+    if (!this.emisionAsincrona()) {
+      return this.guiaRemisionService.emitirGuiaRemision(dto, opciones);
     }
-    const job = await this.emisionQueue.add('emision', { tipo: 'GUIA_REMISION', dto });
-    this.logger.log(`Guía de remisión encolada con Job ID: ${job.id}`);
+    return this.encolar('GUIA_REMISION', dto, opciones, 'Guía de remisión encolada');
+  }
+
+  private emisionAsincrona(): boolean {
+    return this.configService.get<string>('SRI_EMISION_ASYNC') === 'true';
+  }
+
+  /** El job lleva el tenant: el worker emite dentro de ese mismo alcance. */
+  private async encolar(
+    tipo: TipoEmisionJob,
+    dto: SriEmisionJob['dto'],
+    opciones: OpcionesEmision | undefined,
+    mensaje: string,
+  ): Promise<EmisionEncoladaResponseDto> {
+    const data: SriEmisionJob = {
+      tipo,
+      dto,
+      scope: TenantContext.require(),
+      referencia: opciones?.referencia,
+      idempotencia: opciones?.idempotencia,
+    };
+    const job = await this.emisionQueue.add('emision', data);
+    this.logger.log(`${mensaje} con Job ID: ${job.id}`);
     return {
-      mensaje: 'Guía de remisión encolada para emisión asíncrona',
+      mensaje: `${mensaje} para emisión asíncrona`,
       jobId: job.id!,
       estado: 'EN_COLA',
     };
@@ -325,7 +332,9 @@ export class SriService {
 
     const data = rows.map((c) => ({
       id: c.id,
+      tenantId: c.tenant_id,
       emisorId: c.emisor_id,
+      referencia: this.referenciaDe(c),
       claveAcceso: c.clave_acceso,
       tipoComprobante: c.tipo_comprobante,
       tipoComprobanteDescripcion:
@@ -395,6 +404,7 @@ export class SriService {
 
     return {
       id: comprobante.id,
+      referencia: this.referenciaDe(comprobante),
       claveAcceso: comprobante.clave_acceso,
       tipoComprobante: comprobante.tipo_comprobante,
       tipoComprobanteDescripcion:
@@ -564,6 +574,7 @@ export class SriService {
 
     // #6: Emitir evento de anulación para notificación
     this.eventEmitter.emit('comprobante.anulado', {
+      ...this.contextoDe(comprobante),
       claveAcceso,
       tipoComprobante: comprobante.tipo_comprobante,
       estadoAnterior: estadoActual,
@@ -633,6 +644,10 @@ export class SriService {
       );
     }
 
+    if (SriRepositoryService.ESTADOS_LIBERADOS.includes(estadoActual)) {
+      await this.asegurarReenvioSinDuplicados(comprobante);
+    }
+
     this.logger.log(`Reenviando comprobante ${claveAcceso} al SRI`);
 
     // Reenviar al SRI
@@ -674,6 +689,21 @@ export class SriService {
     this.logger.log(
       `Comprobante ${claveAcceso} reenviado. Nuevo estado: ${nuevoEstado}`,
     );
+
+    if (esAutorizado || ESTADOS_RECHAZO.includes(resultado.estado)) {
+      this.eventEmitter.emit(
+        esAutorizado ? 'comprobante.autorizado' : 'comprobante.rechazado',
+        {
+          ...this.contextoDe(comprobante),
+          claveAcceso,
+          tipoComprobante: comprobante.tipo_comprobante,
+          estado: nuevoEstado,
+          fechaAutorizacion: resultado.fechaAutorizacion,
+          numeroAutorizacion: resultado.numeroAutorizacion,
+          mensajes: resultado.mensajes,
+        },
+      );
+    }
 
     // Convert mensajes to string array
     const errores = resultado.mensajes.map(
@@ -794,6 +824,7 @@ export class SriService {
    * 3. Si NO EXISTE en SRI y reintentar=true → reenvía XML firmado
    */
   async sincronizarConSri(options: {
+    rucEmisor?: string;
     estados?: string[];
     reintentar?: boolean;
     limite?: number;
@@ -831,7 +862,7 @@ export class SriService {
     let reintentados = 0;
     let errores = 0;
     let totalProcesados = 0;
-    let offset = 0;
+    let cursor: string | undefined;
     let hasMore = true;
 
     while (hasMore && totalProcesados < limiteGlobal) {
@@ -839,9 +870,10 @@ export class SriService {
 
       // Obtener lote de comprobantes pendientes
       const resultado = await this.listarComprobantes({
+        rucEmisor: options.rucEmisor,
         estados,
         limit: batchLimit,
-        offset,
+        cursor,
       });
 
       // El WHERE ya filtra por estados en la query SQL, no necesitamos .filter() redundante
@@ -852,7 +884,9 @@ export class SriService {
         break;
       }
 
-      if (comprobantes.length < batchLimit) {
+      // Avanzar por cursor: cada comprobante se consulta una sola vez
+      cursor = resultado.nextCursor ?? undefined;
+      if (!cursor) {
         hasMore = false;
       }
 
@@ -915,6 +949,8 @@ export class SriService {
               );
 
               this.eventEmitter.emit('comprobante.autorizado', {
+                tenantId: comp.tenantId,
+                referencia: comp.referencia,
                 emisorId: comp.emisorId,
                 claveAcceso: comp.claveAcceso,
                 tipoComprobante: comp.tipoComprobante,
@@ -939,6 +975,8 @@ export class SriService {
               );
 
               this.eventEmitter.emit('comprobante.rechazado', {
+                tenantId: comp.tenantId,
+                referencia: comp.referencia,
                 emisorId: comp.emisorId,
                 claveAcceso: comp.claveAcceso,
                 tipoComprobante: comp.tipoComprobante,
@@ -999,7 +1037,6 @@ export class SriService {
       }
 
       totalProcesados += comprobantes.length;
-      offset += batchLimit;
     }
 
     this.logger.log(
@@ -1100,6 +1137,7 @@ export class SriService {
       );
 
       this.eventEmitter.emit('comprobante.anulado', {
+        ...this.contextoDe(comprobante),
         claveAcceso,
         tipoComprobante: comprobante.tipo_comprobante,
         estadoAnterior: comprobante.estado,
@@ -1152,16 +1190,11 @@ export class SriService {
     estado: string;
     mensaje: string;
   }> {
-    const result = await this.db.query(
-      `SELECT * FROM anulacion_solicitudes WHERE id = $1`,
-      [solicitudId],
-    );
+    const solicitud = await this.buscarSolicitud(solicitudId);
 
-    if (result.rows.length === 0) {
+    if (!solicitud) {
       throw new BadRequestException(`Solicitud de anulación ${solicitudId} no encontrada`);
     }
-
-    const solicitud = result.rows[0];
 
     if (solicitud.estado !== 'PENDIENTE') {
       throw new BadRequestException(
@@ -1192,12 +1225,13 @@ export class SriService {
 
     if (respuesta === 'ACEPTADA') {
       // Anular el comprobante
-      await this.repository.updateComprobanteByClaveAcceso(
+      const anulado = await this.repository.updateComprobanteByClaveAcceso(
         solicitud.comprobante_clave_acceso,
         { estado: 'ANULADO', estado_sri: 'ANULADO' },
       );
 
       this.eventEmitter.emit('comprobante.anulado', {
+        ...this.contextoDe(anulado),
         claveAcceso: solicitud.comprobante_clave_acceso,
         tipoComprobante: solicitud.tipo_comprobante,
         estadoAnterior: 'AUTORIZADO',
@@ -1238,16 +1272,11 @@ export class SriService {
     respondidoAt?: string;
     creadoAt: string;
   }> {
-    const result = await this.db.query(
-      `SELECT * FROM anulacion_solicitudes WHERE id = $1`,
-      [solicitudId],
-    );
+    const s = await this.buscarSolicitud(solicitudId);
 
-    if (result.rows.length === 0) {
+    if (!s) {
       throw new BadRequestException(`Solicitud ${solicitudId} no encontrada`);
     }
-
-    const s = result.rows[0];
     return {
       id: s.id,
       comprobanteClaveAcceso: s.comprobante_clave_acceso,
@@ -1260,6 +1289,75 @@ export class SriService {
       respondidoAt: s.respondido_at,
       creadoAt: s.creado_at,
     };
+  }
+
+  /** Solicitud de anulación visible para el tenant actual. */
+  private async buscarSolicitud(solicitudId: string): Promise<any> {
+    const result = await this.db.query(
+      `SELECT s.* FROM anulacion_solicitudes s
+       WHERE s.id = $1
+         AND ($2::uuid IS NULL OR EXISTS (
+           SELECT 1 FROM comprobantes c
+           WHERE c.clave_acceso = s.comprobante_clave_acceso AND c.tenant_id = $2))`,
+      [solicitudId, TenantContext.tenantFilter()],
+    );
+    return result.rows[0];
+  }
+
+  private referenciaDe(c?: {
+    tipo_sistema_externo?: string;
+    id_referencia_externa?: string;
+  }): { tipo: string; id: string } | undefined {
+    return c?.id_referencia_externa
+      ? { tipo: c.tipo_sistema_externo ?? '', id: c.id_referencia_externa }
+      : undefined;
+  }
+
+  /** Propietario de un comprobante guardado, para sus eventos. */
+  private contextoDe(c?: ComprobanteRecord | null) {
+    return {
+      tenantId: c?.tenant_id,
+      emisorId: c?.emisor_id,
+      referencia: this.referenciaDe(c ?? undefined),
+    };
+  }
+
+  /**
+   * Reenviar un comprobante rechazado no debe duplicar un número ni un origen
+   * que otro comprobante vigente haya ocupado entre tanto.
+   */
+  private async asegurarReenvioSinDuplicados(
+    comprobante: ComprobanteRecord,
+  ): Promise<void> {
+    const numeroOcupado = await this.repository.existeSecuencialVigente({
+      puntoEmisionId: comprobante.punto_emision_id,
+      tipoComprobante: comprobante.tipo_comprobante,
+      ambiente: comprobante.ambiente,
+      secuencial: comprobante.secuencial,
+      excluirId: comprobante.id,
+    });
+    if (numeroOcupado) {
+      throw new BadRequestException(
+        `El secuencial ${comprobante.secuencial} ya lo usa otro comprobante vigente; no se puede reenviar`,
+      );
+    }
+
+    if (!comprobante.id_referencia_externa) return;
+    const delMismoOrigen = await this.repository.findComprobantesPorReferencia(
+      comprobante.tipo_sistema_externo ?? '',
+      comprobante.id_referencia_externa,
+    );
+    const reemplazo = delMismoOrigen.find(
+      (otro) =>
+        otro.id !== comprobante.id &&
+        otro.tipo_comprobante === comprobante.tipo_comprobante &&
+        !SriRepositoryService.ESTADOS_LIBERADOS.includes(otro.estado),
+    );
+    if (reemplazo) {
+      throw new BadRequestException(
+        `Ya se emitió otro comprobante para el mismo origen (${reemplazo.clave_acceso}); no se puede reenviar`,
+      );
+    }
   }
 
   /**

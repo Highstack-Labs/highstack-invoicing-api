@@ -4,6 +4,7 @@ import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import type { Cache } from 'cache-manager';
 import { PoolClient } from 'pg';
 import { DatabaseService } from '../../../database';
+import { TenantContext } from '../../../common/tenant/tenant-context';
 import {
   ComprobanteRecord,
   DetalleRecord,
@@ -25,11 +26,16 @@ import {
 export class SriRepositoryService {
   private readonly logger = new Logger(SriRepositoryService.name);
 
-  // ==========================================
-  // CACHE DE EMISOR — Redis distribuido
-  // Migrado de Map in-memory para consistencia multi-instancia.
-  // ==========================================
+  /** TTL de la caché de puntos de emisión. */
   private readonly CACHE_TTL_MS: number;
+
+  /** Estados cuyo número de comprobante puede volver a usarse. */
+  static readonly ESTADOS_LIBERADOS = [
+    'DEVUELTA',
+    'RECHAZADO',
+    'NO AUTORIZADO',
+    'ANULADO',
+  ];
 
   // Whitelist de tablas permitidas para bulkInsert
   private static readonly ALLOWED_TABLES = new Set([
@@ -139,27 +145,21 @@ export class SriRepositoryService {
   // EMISOR METHODS
   // ==========================================
 
+  /**
+   * Emisor activo visible para el tenant actual. Sin caché: contiene datos del
+   * certificado y debe reflejar de inmediato altas, bajas y cambios.
+   */
   async findEmisorByRuc(ruc: string): Promise<EmisorRecord | null> {
-    // Verificar cache Redis distribuido
-    const cacheKey = `emisor:ruc:${ruc}`;
-    const cached = await this.cacheManager.get<EmisorRecord>(cacheKey);
-    if (cached) {
-      return cached;
-    }
-
-    // Query database
-    const emisor = await this.db.queryOne<EmisorRecord>(
-      'SELECT * FROM emisores WHERE ruc = $1 AND estado = $2',
-      [ruc, 'ACTIVO'],
+    return this.db.queryOne<EmisorRecord>(
+      `SELECT id, tenant_id, ruc, razon_social, nombre_comercial, direccion_matriz,
+              obligado_contabilidad, contribuyente_especial, agente_retencion,
+              contribuyente_rimpe, ambiente, estado, certificado_nombre,
+              certificado_password_encrypted, certificado_valido_hasta
+       FROM emisores
+       WHERE ruc = $1 AND estado = $2
+         AND ($3::uuid IS NULL OR tenant_id = $3)`,
+      [ruc, 'ACTIVO', TenantContext.tenantFilter()],
     );
-
-    // Guardar en cache Redis si fue encontrado
-    if (emisor) {
-      // cache-manager acepta TTL en ms
-      await this.cacheManager.set(cacheKey, emisor, this.CACHE_TTL_MS);
-    }
-
-    return emisor;
   }
 
   async findPuntoEmision(
@@ -167,8 +167,9 @@ export class SriRepositoryService {
     establecimiento: string,
     puntoEmision: string,
   ): Promise<{ punto_emision_id: string; establecimiento_id: string } | null> {
-    // Verificar cache Redis distribuido
-    const cacheKey = `punto-emision:${emisorId}:${establecimiento}:${puntoEmision}`;
+    const tenantId = TenantContext.tenantFilter();
+    // El alcance forma parte de la clave: una entrada nunca cruza tenants.
+    const cacheKey = `punto-emision:${tenantId ?? 'system'}:${emisorId}:${establecimiento}:${puntoEmision}`;
     const cached = await this.cacheManager.get<{ punto_emision_id: string; establecimiento_id: string }>(cacheKey);
     if (cached) {
       return cached;
@@ -180,8 +181,10 @@ export class SriRepositoryService {
        FROM puntos_emision pe
        JOIN establecimientos e ON pe.establecimiento_id = e.id
        WHERE e.emisor_id = $1 AND e.codigo = $2 AND pe.codigo = $3
-       AND e.estado = 'ACTIVO' AND pe.estado = 'ACTIVO'`,
-       [emisorId, establecimiento, puntoEmision],
+       AND e.estado = 'ACTIVO' AND pe.estado = 'ACTIVO'
+       AND ($4::uuid IS NULL OR EXISTS (
+         SELECT 1 FROM emisores em WHERE em.id = e.emisor_id AND em.tenant_id = $4))`,
+      [emisorId, establecimiento, puntoEmision, tenantId],
     );
 
     // Guardar en cache Redis si fue encontrado
@@ -216,6 +219,66 @@ export class SriRepositoryService {
     );
 
     return String(result.rows[0].ultimo_secuencial).padStart(9, '0');
+  }
+
+  /** Adelanta el contador cuando se usa un secuencial manual; nunca retrocede. */
+  async registrarSecuencialManual(
+    puntoEmisionId: string,
+    tipoComprobante: string,
+    secuencial: string,
+  ): Promise<void> {
+    await this.db.query(
+      `INSERT INTO secuenciales (punto_emision_id, tipo_comprobante, ultimo_secuencial)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (punto_emision_id, tipo_comprobante)
+       DO UPDATE SET ultimo_secuencial = GREATEST(secuenciales.ultimo_secuencial, $3),
+                     updated_at = NOW()`,
+      [puntoEmisionId, tipoComprobante, Number(secuencial)],
+    );
+  }
+
+  /** ¿Hay un comprobante vigente con ese número? */
+  async existeSecuencialVigente(filtro: {
+    puntoEmisionId: string;
+    tipoComprobante: string;
+    ambiente: string;
+    secuencial: string;
+    excluirId?: string;
+  }): Promise<boolean> {
+    const row = await this.db.queryOne(
+      `SELECT 1 FROM comprobantes
+       WHERE punto_emision_id = $1 AND tipo_comprobante = $2 AND ambiente = $3
+         AND secuencial = $4
+         AND (estado IS NULL OR NOT (estado = ANY($5)))
+         AND ($6::uuid IS NULL OR id <> $6)
+         AND ($7::uuid IS NULL OR tenant_id = $7)
+       LIMIT 1`,
+      [
+        filtro.puntoEmisionId,
+        filtro.tipoComprobante,
+        filtro.ambiente,
+        filtro.secuencial,
+        SriRepositoryService.ESTADOS_LIBERADOS,
+        filtro.excluirId ?? null,
+        TenantContext.tenantFilter(),
+      ],
+    );
+    return !!row;
+  }
+
+  /** Comprobantes del tenant originados por una referencia del sistema externo. */
+  async findComprobantesPorReferencia(
+    tipoSistema: string,
+    idReferencia: string,
+  ): Promise<ComprobanteRecord[]> {
+    const result = await this.db.query<ComprobanteRecord>(
+      `SELECT * FROM comprobantes
+       WHERE tipo_sistema_externo = $1 AND id_referencia_externa = $2
+         AND ($3::uuid IS NULL OR tenant_id = $3)
+       ORDER BY created_at DESC`,
+      [tipoSistema, idReferencia, TenantContext.tenantFilter()],
+    );
+    return result.rows;
   }
 
   // ==========================================
@@ -273,8 +336,11 @@ export class SriRepositoryService {
     const setClause = keys.map((k, i) => `${k} = $${i + 1}`).join(', ');
 
     const result = await queryFn(
-      `UPDATE comprobantes SET ${setClause}, updated_at = NOW() WHERE id = $${keys.length + 1} RETURNING *`,
-      [...values, id],
+      `UPDATE comprobantes SET ${setClause}, updated_at = NOW()
+       WHERE id = $${keys.length + 1}
+         AND ($${keys.length + 2}::uuid IS NULL OR tenant_id = $${keys.length + 2})
+       RETURNING *`,
+      [...values, id, TenantContext.tenantFilter()],
     );
 
     return result.rows[0];
@@ -284,8 +350,9 @@ export class SriRepositoryService {
     claveAcceso: string,
   ): Promise<ComprobanteRecord | null> {
     return this.db.queryOne<ComprobanteRecord>(
-      'SELECT * FROM comprobantes WHERE clave_acceso = $1',
-      [claveAcceso],
+      `SELECT * FROM comprobantes
+       WHERE clave_acceso = $1 AND ($2::uuid IS NULL OR tenant_id = $2)`,
+      [claveAcceso, TenantContext.tenantFilter()],
     );
   }
 
@@ -302,8 +369,11 @@ export class SriRepositoryService {
     const values = keys.map((k) => data[k]);
     const setClause = keys.map((k, i) => `${k} = $${i + 1}`).join(', ');
     const result = await this.db.query(
-      `UPDATE comprobantes SET ${setClause}, updated_at = NOW() WHERE clave_acceso = $${keys.length + 1} RETURNING *`,
-      [...values, claveAcceso],
+      `UPDATE comprobantes SET ${setClause}, updated_at = NOW()
+       WHERE clave_acceso = $${keys.length + 1}
+         AND ($${keys.length + 2}::uuid IS NULL OR tenant_id = $${keys.length + 2})
+       RETURNING *`,
+      [...values, claveAcceso, TenantContext.tenantFilter()],
     );
     return result.rows.length > 0 ? result.rows[0] : null;
   }
@@ -474,10 +544,18 @@ export class SriRepositoryService {
     const params: any[] = [];
     let paramIndex = 1;
 
+    // Siempre primero: el aislamiento no depende de los filtros recibidos.
+    const tenantId = TenantContext.tenantFilter();
+    if (tenantId) {
+      conditions.push(`c.tenant_id = $${paramIndex++}`);
+      params.push(tenantId);
+    }
+
     if (filters.emisorIds && filters.emisorIds.length > 0) {
       conditions.push(`c.emisor_id = ANY($${paramIndex++})`);
       params.push(filters.emisorIds);
-    } else if (filters.rucEmisor) {
+    }
+    if (filters.rucEmisor) {
       conditions.push(`e.ruc = $${paramIndex++}`);
       params.push(filters.rucEmisor);
     }
@@ -562,6 +640,9 @@ export class SriRepositoryService {
       `SELECT 
         c.id,
         c.emisor_id,
+        c.tenant_id,
+        c.id_referencia_externa,
+        c.tipo_sistema_externo,
         c.clave_acceso,
         c.tipo_comprobante,
         c.ambiente,
@@ -636,8 +717,8 @@ export class SriRepositoryService {
       LEFT JOIN emisores e ON c.emisor_id = e.id
       LEFT JOIN puntos_emision pe ON c.punto_emision_id = pe.id
       LEFT JOIN establecimientos est ON pe.establecimiento_id = est.id
-      WHERE c.clave_acceso = $1`,
-      [claveAcceso],
+      WHERE c.clave_acceso = $1 AND ($2::uuid IS NULL OR c.tenant_id = $2)`,
+      [claveAcceso, TenantContext.tenantFilter()],
     );
   }
 

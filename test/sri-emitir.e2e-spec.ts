@@ -4,6 +4,7 @@ import { APP_GUARD } from '@nestjs/core';
 import request from 'supertest';
 import { SriController } from '../src/modules/sri/sri.controller';
 import { SriService } from '../src/modules/sri/sri.service';
+import { RideService } from '../src/modules/sri/services/ride.service';
 import { EmisoresService } from '../src/modules/emisores/emisores.service';
 import { ConfigService } from '@nestjs/config';
 import { JwtAuthGuard } from '../src/modules/auth/guards/jwt-auth.guard';
@@ -69,6 +70,7 @@ describe('SRI Emitir Factura — Integration Tests (supertest)', () => {
             generarFacturaFirmadaDebug: jest.fn(),
           },
         },
+        { provide: RideService, useValue: { generarRide: jest.fn() } },
         {
           provide: EmisoresService,
           useValue: {
@@ -276,8 +278,21 @@ describe('SRI Emitir Factura — Integration Tests (supertest)', () => {
   // ==========================================
   // I-EMI-10: POST /sri/debug/factura-firmada — exitoso en test
   // ==========================================
-  it('I-EMI-10: POST /sri/debug/factura-firmada retorna 200 con XML firmado', async () => {
-    const { appInstance, moduleFixture } = await createAppWithUser(adminUser);
+  it('I-EMI-10b: POST /sri/debug/factura-firmada retorna 403 a un ADMIN de tenant', async () => {
+    const { appInstance } = await createAppWithUser(adminUser);
+    app = appInstance;
+
+    await request(app.getHttpServer())
+      .post('/sri/debug/factura-firmada')
+      .send(createValidFacturaBody())
+      .expect(403);
+  });
+
+  it('I-EMI-10: POST /sri/debug/factura-firmada retorna 200 con XML firmado a SUPERADMIN', async () => {
+    const { appInstance, moduleFixture } = await createAppWithUser({
+      ...adminUser,
+      rol: UserRole.SUPERADMIN,
+    });
     app = appInstance;
     sriService = moduleFixture.get(SriService);
 

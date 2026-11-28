@@ -9,6 +9,7 @@ import {
   Logger,
   Query,
   ParseUUIDPipe,
+  ForbiddenException,
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -82,7 +83,10 @@ export class EmisoresController {
     @CurrentUser() user: JwtPayload,
   ): Promise<EmisorResponseDto> {
     // Si no es SUPERADMIN, forzar el tenantId del usuario
-    if (user.rol !== UserRole.SUPERADMIN && user.tenantId) {
+    if (user.rol !== UserRole.SUPERADMIN) {
+      if (!user.tenantId) {
+        throw new ForbiddenException('Tu usuario no pertenece a ningún tenant');
+      }
       dto.tenantId = user.tenantId;
     }
     return this.emisoresService.create(dto);

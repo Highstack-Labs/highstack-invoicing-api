@@ -3,6 +3,7 @@ import { Logger } from '@nestjs/common';
 import { Job } from 'bullmq';
 import { DatabaseService } from '../../database/database.service';
 import * as crypto from 'crypto';
+import { TenantContext } from '../../common/tenant/tenant-context';
 
 export interface WebhookJobData {
   configId: string;
@@ -120,20 +121,22 @@ export class WebhookProcessor extends WorkerHost {
     tiempoRespuestaMs: number,
   ): Promise<void> {
     try {
-      await this.db.query(
-        `INSERT INTO webhook_logs (config_id, evento, payload, status_code, respuesta, intento, exitoso, error, tiempo_respuesta_ms)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-        [
-          configId,
-          evento,
-          payload,
-          statusCode,
-          respuesta,
-          intento,
-          exitoso,
-          error,
-          tiempoRespuestaMs,
-        ],
+      await TenantContext.runAsSystem(() =>
+        this.db.query(
+          `INSERT INTO webhook_logs (config_id, evento, payload, status_code, respuesta, intento, exitoso, error, tiempo_respuesta_ms)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+          [
+            configId,
+            evento,
+            payload,
+            statusCode,
+            respuesta,
+            intento,
+            exitoso,
+            error,
+            tiempoRespuestaMs,
+          ],
+        ),
       );
     } catch (logError) {
       this.logger.error(

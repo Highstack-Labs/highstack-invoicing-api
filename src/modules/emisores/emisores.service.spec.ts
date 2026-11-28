@@ -406,6 +406,7 @@ describe('EmisoresService', () => {
       razonSocial: 'Empresa Test S.A.',
       direccionMatriz: 'Av. Principal 123',
       ambiente: EmisorAmbiente.PRUEBAS,
+      tenantId: 'tenant-uuid-1',
     };
 
     it('debe crear un emisor exitosamente', async () => {

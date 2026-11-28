@@ -23,6 +23,8 @@ import {
   ApiBody,
   ApiParam,
 } from '@nestjs/swagger';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { UserRole } from '../auth/dto/auth.dto';
 import { TemplateService } from './template.service';
 import {
   STORAGE_PATHS,
@@ -30,6 +32,8 @@ import {
 } from '../../common/utils/storage-paths';
 
 @ApiTags('Templates')
+// Recursos compartidos por toda la plataforma (no están separados por tenant)
+@Roles(UserRole.SUPERADMIN)
 @Controller('templates')
 export class TemplateController {
   constructor(

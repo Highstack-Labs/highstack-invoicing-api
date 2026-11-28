@@ -4,6 +4,7 @@ import {
   UnauthorizedException,
   ConflictException,
   NotFoundException,
+  BadRequestException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
@@ -81,10 +82,10 @@ export class AuthService {
         throw new UnauthorizedException('Token inválido para refrescar sesión');
       }
 
-      // Validar que el usuario sigue activo en la BD (permitir refresh tokens)
-      await this.validatePayload(payload, true);
+      // Validar que el usuario sigue activo y tomar rol y tenant actuales
+      const current = await this.validatePayload(payload, true);
 
-      return this.generateTokens(payload);
+      return this.generateTokens(current);
     } catch (error: any) {
       this.logger.warn(`Refresh token fallido: ${error.message}`);
       throw new UnauthorizedException('Refresh token inválido o expirado');
@@ -140,6 +141,12 @@ export class AuthService {
     tenantId: string | null;
   }> {
     this.logger.log(`Registrando nuevo usuario: ${dto.email}`);
+
+    if ((dto.rol || UserRole.USER) !== UserRole.SUPERADMIN && !dto.tenantId) {
+      throw new BadRequestException(
+        'tenantId es requerido para usuarios que no son SUPERADMIN',
+      );
+    }
 
     // Verificar que el email no exista
     const existing = await this.db.queryOne<{ id: string }>(
@@ -248,8 +255,17 @@ export class AuthService {
    * Valida un payload JWT y retorna el usuario (usado por JwtStrategy)
    */
   async validatePayload(payload: JwtPayload, allowRefreshToken = false): Promise<JwtPayload> {
-    const user = await this.db.queryOne<{ id: string; activo: boolean }>(
-      'SELECT id, activo FROM usuarios WHERE id = $1',
+    const user = await this.db.queryOne<{
+      id: string;
+      activo: boolean;
+      rol?: UserRole;
+      tenant_id?: string | null;
+      tenant_estado?: string | null;
+    }>(
+      `SELECT u.id, u.activo, u.rol, u.tenant_id, t.estado AS tenant_estado
+       FROM usuarios u
+       LEFT JOIN tenants t ON t.id = u.tenant_id
+       WHERE u.id = $1`,
       [payload.sub],
     );
 
@@ -257,11 +273,26 @@ export class AuthService {
       throw new UnauthorizedException('Token inválido o usuario inactivo');
     }
 
+    // La base de datos manda: un token antiguo no conserva rol ni tenant
+    const current: JwtPayload = {
+      ...payload,
+      rol: user.rol ?? payload.rol,
+      tenantId: user.tenant_id !== undefined ? user.tenant_id : payload.tenantId,
+    };
+
+    if (
+      current.rol !== UserRole.SUPERADMIN &&
+      user.tenant_estado &&
+      user.tenant_estado !== 'ACTIVO'
+    ) {
+      throw new UnauthorizedException('El tenant del usuario no está activo');
+    }
+
     if (payload.type === 'refresh' && !allowRefreshToken) {
       // Las estrategias de autenticación normales (JWT Guard) no deberían aceptar refresh tokens
       throw new UnauthorizedException('Token de refresco no permitido para acceder a recursos');
     }
 
-    return payload;
+    return current;
   }
 }

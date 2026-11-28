@@ -16,6 +16,7 @@ import {
   WebhookEvent,
 } from './dto';
 import { WebhookJobData } from './webhook.processor';
+import { TenantContext } from '../../common/tenant/tenant-context';
 
 @Injectable()
 export class WebhooksService {
@@ -297,20 +298,20 @@ export class WebhooksService {
     payload: Record<string, unknown>,
     emisorId?: string,
   ): Promise<void> {
-    // Buscar webhooks suscritos a este evento
-    let query = `
-      SELECT id, url, secreto, reintentos_max
-      FROM webhook_configs
-      WHERE activo = true AND $1 = ANY(eventos)
-    `;
-    const params: (string | undefined)[] = [evento];
-
-    if (emisorId) {
-      query += ` AND (emisor_id IS NULL OR emisor_id = $2)`;
-      params.push(emisorId);
-    }
-
-    const configs = await this.db.query(query, params);
+    // Solo reciben el evento los webhooks de su tenant y los de plataforma
+    // (sin tenant, creados por SUPERADMIN). Si el evento no indica tenant o
+    // emisor, las comparaciones con NULL excluyen a todos los demás.
+    const tenantId = (payload.tenantId as string | undefined) ?? null;
+    const configs = await TenantContext.runAsSystem(() =>
+      this.db.query(
+        `SELECT id, url, secreto, reintentos_max
+         FROM webhook_configs
+         WHERE activo = true AND $1 = ANY(eventos)
+           AND (tenant_id IS NULL OR tenant_id = $2)
+           AND (emisor_id IS NULL OR emisor_id = $3)`,
+        [evento, tenantId, emisorId ?? null],
+      ),
+    );
 
     if (configs.rows.length === 0) {
       return; // No hay webhooks suscritos

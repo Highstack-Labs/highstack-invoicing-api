@@ -10,6 +10,7 @@ import {
   Logger,
   NotFoundException,
   ParseUUIDPipe,
+  ForbiddenException,
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -104,7 +105,10 @@ export class WebhooksController {
     if (user.rol === UserRole.SUPERADMIN) {
       return this.webhooksService.findAll(emisorId);
     }
-    return this.webhooksService.findAllByTenant(user.tenantId!, emisorId);
+    if (!user.tenantId) {
+      throw new ForbiddenException('Tu usuario no pertenece a ningún tenant');
+    }
+    return this.webhooksService.findAllByTenant(user.tenantId, emisorId);
   }
 
   @Get(':id')
@@ -134,12 +138,19 @@ export class WebhooksController {
     @Body() dto: CreateWebhookDto,
     @CurrentUser() user: JwtPayload,
   ): Promise<WebhookResponseDto> {
-    // Si se especifica emisorId, validar acceso tenant
-    if (dto.emisorId) {
-      await this.emisoresService.validateEmisorAccess(dto.emisorId, user);
+    if (user.rol !== UserRole.SUPERADMIN && !user.tenantId) {
+      throw new ForbiddenException('Tu usuario no pertenece a ningún tenant');
     }
-    // Vincular webhook al tenant del usuario
-    return this.webhooksService.create(dto, user.tenantId || undefined);
+    // Si se especifica emisorId, validar acceso tenant
+    const emisor = dto.emisorId
+      ? await this.emisoresService.validateEmisorAccess(dto.emisorId, user)
+      : undefined;
+    // El webhook pertenece al tenant del emisor; si no hay emisor, al del usuario.
+    // Solo un SUPERADMIN sin tenant crea webhooks de plataforma.
+    return this.webhooksService.create(
+      dto,
+      emisor?.tenantId || user.tenantId || undefined,
+    );
   }
 
   @Put(':id')

@@ -12,6 +12,15 @@ import { SriBaseService } from './sri-base.service';
 import { ContribuyenteCatastroService } from './contribuyente-catastro.service';
 import { CreateFacturaDto, FacturaResponseDto } from '../dto';
 import {
+  EmisionOpciones,
+  ESTADOS_RECHAZO,
+  camposReferencia,
+  contextoEvento,
+  resultadoSinRespuesta,
+  usarSecuencialManual,
+} from './emision.helpers';
+import type { EmisorRecord } from '../interfaces/repository.interface';
+import {
   Factura,
   InfoTributaria,
   InfoFactura,
@@ -42,7 +51,10 @@ export class FacturaService {
    * Emite una factura electrónica completa: valida, genera XML, firma, envía al SRI y persiste
    * Patrón de 3 fases — nunca bloquea el pool de DB durante la llamada SOAP al SRI
    */
-  async emitirFactura(dto: CreateFacturaDto): Promise<FacturaResponseDto> {
+  async emitirFactura(
+    dto: CreateFacturaDto,
+    opciones: EmisionOpciones = {},
+  ): Promise<FacturaResponseDto> {
     this.logger.log('Iniciando emisión de factura electrónica');
 
     try {
@@ -90,25 +102,36 @@ export class FacturaService {
         parseInt(day),
       );
 
+      // El emisor debe existir y pertenecer al tenant actual
+      if (!emisor) {
+        throw new BadRequestException(
+          `No existe un emisor activo con RUC ${dto.emisor.ruc}`,
+        );
+      }
+
       // Buscar punto de emisión
-      const puntoEmisionInfo = emisor
-        ? await this.repository.findPuntoEmision(
-            emisor.id,
-            dto.emisor.establecimiento,
-            dto.emisor.puntoEmision,
-          )
-        : null;
+      const puntoEmisionInfo = await this.repository.findPuntoEmision(
+        emisor.id,
+        dto.emisor.establecimiento,
+        dto.emisor.puntoEmision,
+      );
+      // Sin punto de emisión no se podría registrar el comprobante: no se envía
+      if (!puntoEmisionInfo) {
+        throw new BadRequestException(
+          `Punto de emisión ${dto.emisor.establecimiento}-${dto.emisor.puntoEmision} no encontrado para emisor ${dto.emisor.ruc}`,
+        );
+      }
 
       // ─── FASE 1: Transacción corta (~5ms) — Solo reservar secuencial ───
       let secuencial: string;
       if (dto.secuencial) {
-        secuencial = dto.secuencial.padStart(9, '0');
+        secuencial = await usarSecuencialManual(this.repository, {
+          puntoEmisionId: puntoEmisionInfo.punto_emision_id,
+          tipoComprobante: TipoComprobante.FACTURA,
+          ambiente,
+          secuencial: dto.secuencial,
+        });
       } else {
-        if (!puntoEmisionInfo) {
-          throw new BadRequestException(
-            `No se puede generar secuencial automático: punto de emisión ${dto.emisor.establecimiento}-${dto.emisor.puntoEmision} no encontrado para emisor ${dto.emisor.ruc}`,
-          );
-        }
         secuencial = await this.repository.executeInTransaction(
           async (client) => {
             return this.repository.getNextSecuencial(
@@ -144,7 +167,6 @@ export class FacturaService {
 
       // Verificar certificado
       if (
-        !emisor ||
         !emisor.certificado_nombre ||
         !emisor.certificado_password_encrypted
       ) {
@@ -160,6 +182,27 @@ export class FacturaService {
         dto.emisor.ruc,
       );
 
+      const persistir = (resultadoSri: SriOperationResult) =>
+        this.repository.executeInTransaction(async (client) => {
+          await this.persistirFactura(
+            dto,
+            factura,
+            emisor,
+            puntoEmisionInfo.punto_emision_id,
+            claveAcceso,
+            secuencial,
+            ambiente,
+            tipoEmision,
+            xml,
+            xmlFirmado,
+            resultadoSri,
+            client,
+            opciones,
+          );
+        });
+
+      await opciones.antesDeEnviar?.(claveAcceso);
+
       // Enviar y autorizar en SRI (puede tardar 2-10 segundos — sin bloquear DB)
       let resultado: SriOperationResult;
       try {
@@ -169,74 +212,32 @@ export class FacturaService {
         );
       } catch (error) {
         // El SRI no respondió — guardar como PENDIENTE para reintento posterior
-        if (emisor && puntoEmisionInfo) {
-          await this.repository.executeInTransaction(async (client) => {
-            await this.persistirFactura(
-              dto,
-              factura,
-              emisor.id,
-              puntoEmisionInfo.punto_emision_id,
-              claveAcceso,
-              secuencial,
-              ambiente,
-              tipoEmision,
-              xml,
-              xmlFirmado,
-              {
-                success: false,
-                claveAcceso,
-                estado: 'PENDIENTE',
-                mensajes: [
-                  {
-                    identificador: 'SRI_TIMEOUT',
-                    mensaje: (error as Error).message,
-                    tipo: 'ERROR',
-                  },
-                ],
-              },
-              client,
-            );
-          });
+        try {
+          await persistir(resultadoSinRespuesta(claveAcceso, error));
+        } catch (persistError) {
+          this.logger.error(
+            `No se pudo registrar ${claveAcceso} como PENDIENTE: ${(persistError as Error).message}`,
+          );
         }
         throw error;
       }
 
       // ─── FASE 3: Transacción corta (~5ms) — Solo persistir resultado ───
-      if (emisor && puntoEmisionInfo) {
-        await this.repository.executeInTransaction(async (client) => {
-          await this.persistirFactura(
-            dto,
-            factura,
-            emisor.id,
-            puntoEmisionInfo.punto_emision_id,
-            claveAcceso,
-            secuencial,
-            ambiente,
-            tipoEmision,
-            xml,
-            xmlFirmado,
-            resultado,
-            client,
-          );
-        });
-      }
+      await persistir(resultado);
 
       // 4. Emitir eventos para Webhooks
       if (resultado.success || resultado.estado === 'AUTORIZADO') {
         this.eventEmitter.emit('comprobante.autorizado', {
-          emisorId: emisor?.id,
+          ...contextoEvento(emisor, opciones.referencia),
           claveAcceso,
           tipoComprobante: TipoComprobante.FACTURA,
           secuencial,
           fechaAutorizacion: resultado.fechaAutorizacion,
           numeroAutorizacion: resultado.numeroAutorizacion,
         });
-      } else if (
-        resultado.estado === 'RECHAZADO' ||
-        resultado.estado === 'DEVUELTA'
-      ) {
+      } else if (ESTADOS_RECHAZO.includes(resultado.estado)) {
         this.eventEmitter.emit('comprobante.rechazado', {
-          emisorId: emisor?.id,
+          ...contextoEvento(emisor, opciones.referencia),
           claveAcceso,
           tipoComprobante: TipoComprobante.FACTURA,
           estado: resultado.estado,
@@ -357,7 +358,7 @@ export class FacturaService {
   private async persistirFactura(
     dto: CreateFacturaDto,
     factura: Factura,
-    emisorId: string,
+    emisor: EmisorRecord,
     puntoEmisionId: string,
     claveAcceso: string,
     secuencial: string,
@@ -367,12 +368,14 @@ export class FacturaService {
     xmlFirmado: string,
     resultado: SriOperationResult,
     client: PoolClient,
+    opciones: EmisionOpciones,
   ): Promise<void> {
     try {
       // 1. Create main comprobante record
       const comprobante = await this.repository.createComprobante(
         {
-          emisor_id: emisorId,
+          emisor_id: emisor.id,
+          ...camposReferencia(opciones.referencia),
           punto_emision_id: puntoEmisionId,
           tipo_comprobante: TipoComprobante.FACTURA,
           ambiente,
@@ -527,6 +530,7 @@ export class FacturaService {
 
       // Emitir evento de alerta para reconciliación posterior
       this.eventEmitter.emit('comprobante.persistencia_fallida', {
+        ...contextoEvento(emisor, opciones.referencia),
         claveAcceso,
         emisorRuc: dto.emisor.ruc,
         tipoComprobante: TipoComprobante.FACTURA,

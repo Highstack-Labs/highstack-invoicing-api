@@ -32,7 +32,9 @@ export class RealtimeService {
 
   validateToken(token: string): JwtPayload | null {
     try {
-      return this.jwtService.verify<JwtPayload>(token, { secret: this.jwtSecret });
+      const payload = this.jwtService.verify<JwtPayload>(token, { secret: this.jwtSecret });
+      // Un refresh token no abre canales de eventos
+      return payload.type === 'refresh' ? null : payload;
     } catch {
       return null;
     }
@@ -67,12 +69,22 @@ export class RealtimeService {
     }
   }
 
-  private broadcast(event: string, data: Record<string, unknown>, tenantId?: string | null): void {
+  /**
+   * Entrega al tenant indicado y a los SUPERADMIN. Un evento sin tenant solo
+   * llega a SUPERADMIN, salvo que sea explícitamente global.
+   */
+  private broadcast(
+    event: string,
+    data: Record<string, unknown>,
+    tenantId?: string | null,
+    options: { global?: boolean } = {},
+  ): void {
     for (const conn of this.connections.values()) {
-      if (tenantId && conn.rol !== UserRole.SUPERADMIN && conn.tenantId !== tenantId) {
-        continue;
-      }
-      conn.subject.next({ event, data });
+      const allowed =
+        options.global ||
+        conn.rol === UserRole.SUPERADMIN ||
+        (!!tenantId && conn.tenantId === tenantId);
+      if (allowed) conn.subject.next({ event, data });
     }
   }
 
@@ -124,12 +136,12 @@ export class RealtimeService {
 
   @OnEvent('plantilla.creada')
   handlePlantillaCreada(payload: any): void {
-    this.broadcast('plantilla.creada', payload);
+    this.broadcast('plantilla.creada', payload, null, { global: true });
   }
 
   @OnEvent('plantilla.eliminada')
   handlePlantillaEliminada(payload: any): void {
-    this.broadcast('plantilla.eliminada', payload);
+    this.broadcast('plantilla.eliminada', payload, null, { global: true });
   }
 
   @OnEvent('certificado.subido')

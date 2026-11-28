@@ -41,6 +41,8 @@ describe('SriService — Consultas', () => {
             findXmlByComprobanteId: jest.fn(),
             updateComprobante: jest.fn(),
             saveXml: jest.fn(),
+            existeSecuencialVigente: jest.fn().mockResolvedValue(false),
+            findComprobantesPorReferencia: jest.fn().mockResolvedValue([]),
           },
         },
         {
@@ -1251,7 +1253,8 @@ describe('SriService — Consultas', () => {
     });
 
     it('U-SYN-05: batch processing en lotes de 50', async () => {
-      const batch1 = Array.from({ length: 50 }, (_, i) =>
+      // El repositorio devuelve limit + 1 filas cuando hay más páginas
+      const batch1 = Array.from({ length: 51 }, (_, i) =>
         mockCompRow(`comp-${i}`, 'PENDIENTE', `0702202601092438363100110010010000000161245294${String(i).padStart(2, '0')}1`),
       );
       const batch2 = Array.from({ length: 10 }, (_, i) =>
@@ -1267,6 +1270,10 @@ describe('SriService — Consultas', () => {
 
       expect(result.procesados).toBe(60);
       expect(repository.findComprobantes).toHaveBeenCalledTimes(2);
+      // La segunda página continúa por cursor, sin repetir la primera
+      expect(repository.findComprobantes.mock.calls[1][0]).toEqual(
+        expect.objectContaining({ cursor: expect.any(String), limit: 10 }),
+      );
     });
 
     it('U-SYN-06: error no detiene el batch', async () => {

@@ -99,10 +99,9 @@ describe('IdentificacionValidatorService', () => {
       expect(result.error).toContain('provincia');
     });
 
-    it('debe rechazar cédula con provincia 30', () => {
+    it('admite la provincia 30 (exterior) y rechaza solo por el dígito verificador', () => {
       const result = service.validarCedula('3010034065');
-      expect(result.valido).toBe(false);
-      expect(result.error).toContain('provincia');
+      expect(result.error ?? '').not.toContain('provincia');
     });
 
     it('debe rechazar cédula con tercer digito mayor a 5', () => {

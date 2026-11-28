@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { XmlSignerService } from './xml-signer.service';
 import { DatabaseService } from '../../../database';
 import { EncryptionService } from '../../../common/services/encryption.service';
+import { TenantContext } from '../../../common/tenant/tenant-context';
 
 // ── Mocks de módulos externos ──────────────────────────────────
 
@@ -109,7 +110,8 @@ jest.mock('fs', () => ({
 
 jest.mock('path', () => ({
   ...jest.requireActual('path'),
-  resolve: jest.fn((p: string) => p),
+  resolve: jest.fn((...args: string[]) => args.join('/')),
+  sep: '/',
   join: jest.fn((...args: string[]) => args.join('/')),
 }));
 
@@ -128,6 +130,8 @@ describe('XmlSignerService', () => {
   let encryptionService: jest.Mocked<EncryptionService>;
 
   beforeEach(async () => {
+    jest.spyOn(TenantContext, 'tenantFilter').mockReturnValue(null);
+
     const moduleRef = await Test.createTestingModule({
       providers: [
         XmlSignerService,
@@ -244,7 +248,7 @@ describe('XmlSignerService', () => {
         service.loadCertificate('/other/dir/cert.p12', 'password'),
       ).rejects.toThrow('Ruta de certificado inválida o no permitida');
 
-      path.resolve.mockImplementation((p: string) => p);
+      path.resolve.mockImplementation((...args: string[]) => args.join('/'));
     });
   });
 
@@ -283,7 +287,7 @@ describe('XmlSignerService', () => {
       expect(result.certificate).toBeDefined();
       expect(db.queryOne).toHaveBeenCalledWith(
         expect.stringContaining('FROM emisores'),
-        ['0924383631001'],
+        ['0924383631001', null],
       );
       expect(encryptionService.decrypt).toHaveBeenCalledWith('encrypted:password');
     });
@@ -297,7 +301,9 @@ describe('XmlSignerService', () => {
       await service.loadEmisorCertificate('0924383631001');
       await service.loadEmisorCertificate('0924383631001');
 
-      expect(db.queryOne).toHaveBeenCalledTimes(1);
+      // La propiedad se verifica siempre; el P12 solo se procesa una vez
+      expect(db.queryOne).toHaveBeenCalledTimes(2);
+      expect(encryptionService.decrypt).toHaveBeenCalledTimes(1);
     });
 
     it('debe lanzar error cuando el emisor no tiene certificado configurado', async () => {
@@ -345,6 +351,54 @@ describe('XmlSignerService', () => {
       // Segunda carga debe recargar
       await service.loadEmisorCertificate('0924383631001');
       expect(db.queryOne).toHaveBeenCalledTimes(2);
+      expect(encryptionService.decrypt).toHaveBeenCalledTimes(2);
+    });
+
+    it('debe recargar cuando el emisor cambia de certificado', async () => {
+      db.queryOne.mockResolvedValueOnce(mockEmisor as any);
+      await service.loadEmisorCertificate('0924383631001');
+
+      db.queryOne.mockResolvedValueOnce({
+        ...mockEmisor,
+        certificado_nombre: 'nuevo.p12',
+      } as any);
+      await service.loadEmisorCertificate('0924383631001');
+
+      expect(encryptionService.decrypt).toHaveBeenCalledTimes(2);
+    });
+
+    it('no entrega un certificado cacheado si el emisor ya no es visible', async () => {
+      db.queryOne.mockResolvedValueOnce(mockEmisor as any);
+      await service.loadEmisorCertificate('0924383631001');
+
+      // Otro tenant: la consulta filtrada no devuelve nada
+      (TenantContext.tenantFilter as jest.Mock).mockReturnValue('otro-tenant');
+      db.queryOne.mockResolvedValueOnce(null as any);
+
+      await expect(
+        service.loadEmisorCertificate('0924383631001'),
+      ).rejects.toThrow('no tiene certificado configurado');
+      expect(db.queryOne).toHaveBeenLastCalledWith(
+        expect.stringContaining('tenant_id = $2'),
+        ['0924383631001', 'otro-tenant'],
+      );
+    });
+
+    it('rechaza rutas fuera del directorio de certificados', async () => {
+      const path = require('path');
+      path.resolve.mockImplementation((...args: string[]) =>
+        args.length > 1 ? '/etc/secreto.p12' : args[0],
+      );
+      db.queryOne.mockResolvedValue({
+        ...mockEmisor,
+        certificado_nombre: '../../etc/secreto.p12',
+      } as any);
+
+      await expect(
+        service.loadEmisorCertificate('0924383631001'),
+      ).rejects.toThrow('Ruta de certificado no permitida');
+
+      path.resolve.mockImplementation((...args: string[]) => args.join('/'));
     });
   });
 

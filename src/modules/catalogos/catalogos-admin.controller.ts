@@ -43,6 +43,7 @@ export class CatalogosAdminController {
   }
 
   @Post('retenciones')
+  @Roles(UserRole.SUPERADMIN)
   @ApiOperation({ summary: 'Crear una nueva retención' })
   @ApiResponse({ status: 201, type: RetencionResponseDto })
   async createRetencion(@Body() dto: CreateRetencionDto): Promise<RetencionResponseDto> {
@@ -51,6 +52,7 @@ export class CatalogosAdminController {
   }
 
   @Patch('retenciones/:id')
+  @Roles(UserRole.SUPERADMIN)
   @ApiOperation({ summary: 'Actualizar una retención' })
   @ApiResponse({ status: 200, type: RetencionResponseDto })
   async updateRetencion(
@@ -62,6 +64,7 @@ export class CatalogosAdminController {
   }
 
   @Delete('retenciones/:id')
+  @Roles(UserRole.SUPERADMIN)
   @HttpCode(204)
   @ApiOperation({ summary: 'Desactivar una retención (soft delete)' })
   @ApiResponse({ status: 204 })
