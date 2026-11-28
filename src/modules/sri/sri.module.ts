@@ -27,6 +27,7 @@ import { TemplateModule } from '../template/template.module';
 import { SriEmisionProcessor } from './processors/sri-emision.processor';
 import { RideService } from './services/ride.service';
 import { ContribuyenteCatastroService } from './services/contribuyente-catastro.service';
+import { IdempotencyService } from '../../common/idempotency/idempotency.service';
 
 @Module({
   imports: [
@@ -57,6 +58,7 @@ import { ContribuyenteCatastroService } from './services/contribuyente-catastro.
     SriEmisionProcessor,
     RideService,
     ContribuyenteCatastroService,
+    IdempotencyService,
   ],
   exports: [
     SriService,
@@ -75,6 +77,7 @@ import { ContribuyenteCatastroService } from './services/contribuyente-catastro.
     CatalogoValidatorService,
     RideService,
     ContribuyenteCatastroService,
+    IdempotencyService,
   ],
 })
 export class SriModule {}

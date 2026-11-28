@@ -16,6 +16,7 @@ import {
   UseInterceptors,
   UploadedFile,
   UseGuards,
+  ParseUUIDPipe,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
@@ -80,6 +81,11 @@ export class SriController {
     claveAcceso: string,
     user: JwtPayload,
   ): Promise<void> {
+    if (!/^\d{49}$/.test(claveAcceso)) {
+      throw new BadRequestException(
+        'La clave de acceso debe tener exactamente 49 dígitos',
+      );
+    }
     const rucEmisor = extractRucFromClaveAcceso(claveAcceso);
     await this.emisoresService.validateRucAccess(rucEmisor, user);
   }
@@ -351,6 +357,9 @@ export class SriController {
     this.logger.log('GET /sri/comprobantes');
 
     if (user.rol !== UserRole.SUPERADMIN) {
+      if (!user.tenantId) {
+        throw new ForbiddenException('Tu usuario no pertenece a ningún tenant');
+      }
       if (query.rucEmisor) {
         // Validar que el rucEmisor pertenece al tenant del usuario
         await this.emisoresService.validateRucAccess(query.rucEmisor, user);
@@ -680,7 +689,7 @@ export class SriController {
   @ApiResponse({ status: 200, description: 'Respuesta registrada' })
   @ApiResponse({ status: 400, description: 'La solicitud ya fue respondida o expiró' })
   async responderSolicitudAnulacion(
-    @Param('solicitudId') solicitudId: string,
+    @Param('solicitudId', ParseUUIDPipe) solicitudId: string,
     @Body() dto: RespuestaAnulacionDto,
   ): Promise<{ solicitudId: string; claveAcceso: string; estado: string; mensaje: string }> {
     this.logger.log(`POST /sri/anulaciones/${solicitudId}/responder`);
@@ -696,7 +705,7 @@ export class SriController {
   @ApiResponse({ status: 200, description: 'Estado de la solicitud' })
   @ApiResponse({ status: 404, description: 'Solicitud no encontrada' })
   async consultarSolicitudAnulacion(
-    @Param('solicitudId') solicitudId: string,
+    @Param('solicitudId', ParseUUIDPipe) solicitudId: string,
   ): Promise<{
     id: string;
     comprobanteClaveAcceso: string;

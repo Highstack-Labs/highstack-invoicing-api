@@ -16,6 +16,14 @@ import {
   SriOperationResult,
 } from '../interfaces';
 import { TipoComprobante, Ambiente, TipoEmision } from '../constants';
+import {
+  EmisionOpciones,
+  camposReferencia,
+  contextoEvento,
+  resultadoSinRespuesta,
+  usarSecuencialManual,
+} from './emision.helpers';
+import type { EmisorRecord } from '../interfaces/repository.interface';
 
 @Injectable()
 export class RetencionService {
@@ -37,6 +45,7 @@ export class RetencionService {
    */
   async emitirRetencion(
     dto: CreateRetencionDto,
+    opciones: EmisionOpciones = {},
   ): Promise<RetencionResponseDto> {
     this.logger.log('Iniciando emisión de comprobante de retención');
 
@@ -66,25 +75,35 @@ export class RetencionService {
 
       // Get emisor info from database
       const emisor = await this.repository.findEmisorByRuc(dto.emisor.ruc);
-      const puntoEmisionInfo = emisor
-        ? await this.repository.findPuntoEmision(
-            emisor.id,
-            dto.emisor.establecimiento,
-            dto.emisor.puntoEmision,
-          )
-        : null;
+      // El emisor debe existir y pertenecer al tenant actual
+      if (!emisor) {
+        throw new BadRequestException(
+          `No existe un emisor activo con RUC ${dto.emisor.ruc}`,
+        );
+      }
+      const puntoEmisionInfo = await this.repository.findPuntoEmision(
+        emisor.id,
+        dto.emisor.establecimiento,
+        dto.emisor.puntoEmision,
+      );
+      // Sin punto de emisión no se podría registrar el comprobante: no se envía
+      if (!puntoEmisionInfo) {
+        throw new BadRequestException(
+          `Punto de emisión ${dto.emisor.establecimiento}-${dto.emisor.puntoEmision} no encontrado para emisor ${dto.emisor.ruc}`,
+        );
+      }
 
       // Handle secuencial - auto-generate if not provided
       let secuencial: string;
       if (dto.secuencial) {
-        secuencial = dto.secuencial.padStart(9, '0');
+        secuencial = await usarSecuencialManual(this.repository, {
+          puntoEmisionId: puntoEmisionInfo.punto_emision_id,
+          tipoComprobante: TipoComprobante.COMPROBANTE_RETENCION,
+          ambiente,
+          secuencial: dto.secuencial,
+        });
         this.logger.log(`Usando secuencial RET proporcionado: ${secuencial}`);
       } else {
-        if (!puntoEmisionInfo) {
-          throw new BadRequestException(
-            'Para auto-generar secuencial RET, el emisor debe estar registrado en la base de datos',
-          );
-        }
         const nextSecuencial = await this.repository.getNextSecuencial(
           puntoEmisionInfo.punto_emision_id,
           TipoComprobante.COMPROBANTE_RETENCION,
@@ -124,7 +143,10 @@ export class RetencionService {
       this.logger.log('XML de comprobante de retención generado');
 
       // Verify emisor has certificate in database
-      if (!emisor || !emisor.certificado_p12) {
+      if (
+        !emisor.certificado_nombre ||
+        !emisor.certificado_password_encrypted
+      ) {
         throw new BadRequestException(
           `El emisor ${dto.emisor.ruc} no tiene certificado P12 configurado. ` +
             `Use el endpoint /certificates/upload-cert para subir el certificado.`,
@@ -140,23 +162,11 @@ export class RetencionService {
       );
       this.logger.log('XML de comprobante de retención firmado con XAdES-BES');
 
-      const resultado = await this.sriSoapClient.enviarYAutorizar(
-        xmlFirmado,
-        claveAcceso,
-      );
-
-      if (!resultado.success && resultado.mensajes?.length) {
-        this.logger.warn(
-          `RET ...${claveAcceso.slice(-8)} — ${resultado.estado} — Mensajes: ${JSON.stringify(resultado.mensajes)}`,
-        );
-      }
-
-      // Persistir en base de datos
-      if (emisor && puntoEmisionInfo) {
-        await this.persistirRetencion(
+      const persistir = (resultadoSri: SriOperationResult) =>
+        this.persistirRetencion(
           dto,
           retencion,
-          emisor.id,
+          emisor,
           puntoEmisionInfo.punto_emision_id,
           claveAcceso,
           secuencial,
@@ -164,15 +174,42 @@ export class RetencionService {
           tipoEmision,
           xml,
           xmlFirmado,
-          resultado,
+          resultadoSri,
+          opciones,
         );
-      } else {
-        this.logger.warn('Emisor no encontrado en BD, retención no persistida');
+
+      await opciones.antesDeEnviar?.(claveAcceso);
+
+      let resultado: SriOperationResult;
+      try {
+        resultado = await this.sriSoapClient.enviarYAutorizar(
+          xmlFirmado,
+          claveAcceso,
+        );
+      } catch (error) {
+        // El SRI no respondió — guardar como PENDIENTE para reintento posterior
+        try {
+          await persistir(resultadoSinRespuesta(claveAcceso, error));
+        } catch (persistError) {
+          this.logger.error(
+            `No se pudo registrar ${claveAcceso} como PENDIENTE: ${(persistError as Error).message}`,
+          );
+        }
+        throw error;
+      }
+
+      await persistir(resultado);
+
+      if (!resultado.success && resultado.mensajes?.length) {
+        this.logger.warn(
+          `RET ...${claveAcceso.slice(-8)} — ${resultado.estado} — Mensajes: ${JSON.stringify(resultado.mensajes)}`,
+        );
       }
 
       // Emit events for webhooks
       if (resultado.success) {
         this.eventEmitter.emit('comprobante.autorizado', {
+          ...contextoEvento(emisor, opciones.referencia),
           claveAcceso,
           emisorRuc: dto.emisor.ruc,
           tipoComprobante: TipoComprobante.COMPROBANTE_RETENCION,
@@ -182,6 +219,7 @@ export class RetencionService {
         });
       } else {
         this.eventEmitter.emit('comprobante.rechazado', {
+          ...contextoEvento(emisor, opciones.referencia),
           claveAcceso,
           emisorRuc: dto.emisor.ruc,
           tipoComprobante: TipoComprobante.COMPROBANTE_RETENCION,
@@ -206,7 +244,7 @@ export class RetencionService {
   private async persistirRetencion(
     dto: CreateRetencionDto,
     retencion: Retencion,
-    emisorId: string,
+    emisor: EmisorRecord,
     puntoEmisionId: string,
     claveAcceso: string,
     secuencial: string,
@@ -215,13 +253,15 @@ export class RetencionService {
     xmlSinFirma: string,
     xmlFirmado: string,
     resultado: SriOperationResult,
+    opciones: EmisionOpciones,
   ): Promise<void> {
     try {
       await this.repository.executeInTransaction(async (client) => {
         // 1. Create main comprobante record
         const comprobante = await this.repository.createComprobante(
           {
-            emisor_id: emisorId,
+            emisor_id: emisor.id,
+            ...camposReferencia(opciones.referencia),
             punto_emision_id: puntoEmisionId,
             tipo_comprobante: TipoComprobante.COMPROBANTE_RETENCION,
             ambiente,
@@ -335,6 +375,7 @@ export class RetencionService {
         `CRÍTICO: RET ${claveAcceso} autorizada por SRI pero NO persistida: ${(error as Error).message}`,
       );
       this.eventEmitter.emit('comprobante.persistencia_fallida', {
+        ...contextoEvento(emisor, opciones.referencia),
         claveAcceso,
         emisorRuc: dto.emisor.ruc,
         tipoComprobante: TipoComprobante.COMPROBANTE_RETENCION,

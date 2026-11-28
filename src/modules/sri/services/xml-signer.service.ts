@@ -2,7 +2,6 @@ import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { readFileSync, existsSync } from 'fs';
 import * as path from 'path';
-import { join } from 'path';
 import * as forge from 'node-forge';
 import { Crypto } from '@peculiar/webcrypto';
 import * as xadesjs from 'xadesjs';
@@ -11,6 +10,7 @@ import { DOMParser, XMLSerializer } from 'xmldom';
 import { DatabaseService } from '../../../database';
 import { EncryptionService } from '../../../common/services/encryption.service';
 import { STORAGE_PATHS } from '../../../common/utils/storage-paths';
+import { TenantContext } from '../../../common/tenant/tenant-context';
 
 interface EmisorCertificado {
   certificado_nombre: string;
@@ -33,10 +33,16 @@ export class XmlSignerService implements OnModuleInit {
   private certificateChain: string[] = [];
   private crypto: Crypto;
 
-  // Cache de certificados por RUC con TTL para evitar usar certificados vencidos
+  // Cache de certificados ya procesados, por RUC. Cada entrada recuerda de qué
+  // archivo salió: si el emisor cambia de certificado, deja de ser válida.
   private emisorCertificateCache: Map<
     string,
-    { privateKey: CryptoKey; certificate: string; loadedAt: number }
+    {
+      privateKey: CryptoKey;
+      certificate: string;
+      loadedAt: number;
+      fileName: string;
+    }
   > = new Map();
   private readonly CERT_CACHE_TTL_MS: number;
 
@@ -285,29 +291,14 @@ export class XmlSignerService implements OnModuleInit {
   async loadEmisorCertificate(
     ruc: string,
   ): Promise<{ privateKey: CryptoKey; certificate: string }> {
-    // Check cache first (with TTL)
-    const cached = this.emisorCertificateCache.get(ruc);
-    const now = Date.now();
-    if (cached && now - cached.loadedAt < this.CERT_CACHE_TTL_MS) {
-      this.logger.debug(`Usando certificado cacheado para emisor RUC: ${ruc}`);
-      return { privateKey: cached.privateKey, certificate: cached.certificate };
-    }
-
-    if (cached) {
-      this.logger.log(
-        `Cache de certificado expirado para RUC: ${ruc}, recargando...`,
-      );
-      this.emisorCertificateCache.delete(ruc);
-    }
-
-    this.logger.log(`Cargando certificado desde BD para emisor RUC: ${ruc}`);
-
-    // Get certificate info from database
+    // La consulta se hace siempre (es barata): verifica que el emisor sea del
+    // tenant actual y detecta certificados reemplazados en otra instancia.
     const emisor = await this.db.queryOne<EmisorCertificado>(
-      `SELECT certificado_nombre, certificado_password_encrypted 
-       FROM emisores 
-       WHERE ruc = $1 AND estado = 'ACTIVO'`,
-      [ruc],
+      `SELECT certificado_nombre, certificado_password_encrypted
+       FROM emisores
+       WHERE ruc = $1 AND estado = 'ACTIVO'
+         AND ($2::uuid IS NULL OR tenant_id = $2)`,
+      [ruc, TenantContext.tenantFilter()],
     );
 
     if (
@@ -320,13 +311,32 @@ export class XmlSignerService implements OnModuleInit {
       );
     }
 
+    const cached = this.emisorCertificateCache.get(ruc);
+    if (
+      cached &&
+      cached.fileName === emisor.certificado_nombre &&
+      Date.now() - cached.loadedAt < this.CERT_CACHE_TTL_MS
+    ) {
+      this.logger.debug(`Usando certificado cacheado para emisor RUC: ${ruc}`);
+      return { privateKey: cached.privateKey, certificate: cached.certificate };
+    }
+    this.emisorCertificateCache.delete(ruc);
+
+    this.logger.log(`Cargando certificado para emisor RUC: ${ruc}`);
+
     // Decrypt password
     const password = await this.decryptPassword(
       emisor.certificado_password_encrypted,
     );
 
     // Load certificate from filesystem
-    const certPath = join(this.getCertsDir(), emisor.certificado_nombre);
+    const certsDir = path.resolve(this.getCertsDir());
+    const certPath = path.resolve(certsDir, emisor.certificado_nombre);
+    if (!certPath.startsWith(certsDir + path.sep)) {
+      throw new Error(
+        `Ruta de certificado no permitida para el emisor con RUC ${ruc}`,
+      );
+    }
     if (!existsSync(certPath)) {
       throw new Error(
         `El archivo de certificado ${emisor.certificado_nombre} no existe en el servidor.`,
@@ -376,7 +386,12 @@ export class XmlSignerService implements OnModuleInit {
     );
 
     // Cache the result with timestamp
-    const result = { privateKey, certificate, loadedAt: Date.now() };
+    const result = {
+      privateKey,
+      certificate,
+      loadedAt: Date.now(),
+      fileName: emisor.certificado_nombre,
+    };
     this.emisorCertificateCache.set(ruc, result);
     this.logger.log(
       `Certificado para emisor RUC ${ruc} cargado y cacheado exitosamente`,

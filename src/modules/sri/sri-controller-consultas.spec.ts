@@ -3,6 +3,7 @@ import { NotFoundException, ForbiddenException, BadRequestException } from '@nes
 import { ConfigService } from '@nestjs/config';
 import { SriController } from './sri.controller';
 import { SriService } from './sri.service';
+import { RideService } from './services/ride.service';
 import { EmisoresService } from '../emisores/emisores.service';
 import { JwtPayload, UserRole } from '../auth/dto/auth.dto';
 import {
@@ -59,6 +60,7 @@ describe('SriController — Consultas (Multi-tenant + DTO)', () => {
             sincronizarConSri: jest.fn(),
           },
         },
+        { provide: RideService, useValue: { generarRide: jest.fn() } },
         {
           provide: EmisoresService,
           useValue: {
@@ -189,15 +191,28 @@ describe('SriController — Consultas (Multi-tenant + DTO)', () => {
       });
     });
 
-    it('U-CTRL-LIST-10: ADMIN sin tenantId pasa directo al servicio', async () => {
+    it('U-CTRL-LIST-10: ADMIN sin tenantId es rechazado (no ve datos de nadie)', async () => {
       const userNoTenant: JwtPayload = { ...adminUser, tenantId: null };
       const query: QueryComprobantesDto = { page: 1, limit: 20 };
-      sriService.listarComprobantes.mockResolvedValue({ data: [], meta: { total: 0, page: 1, limit: 20, totalPages: 0 } } as any);
 
-      await controller.listarComprobantes(query, userNoTenant);
+      await expect(
+        controller.listarComprobantes(query, userNoTenant),
+      ).rejects.toThrow(ForbiddenException);
 
       expect(emisoresService.findByTenantId).not.toHaveBeenCalled();
-      expect(sriService.listarComprobantes).toHaveBeenCalledWith(query);
+      expect(sriService.listarComprobantes).not.toHaveBeenCalled();
+    });
+
+    it('U-CTRL-LIST-11: ADMIN sin tenantId tampoco accede indicando un RUC', async () => {
+      const userNoTenant: JwtPayload = { ...adminUser, tenantId: null };
+
+      await expect(
+        controller.listarComprobantes(
+          { rucEmisor: '0924383631001', page: 1, limit: 20 },
+          userNoTenant,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+      expect(sriService.listarComprobantes).not.toHaveBeenCalled();
     });
   });
 

@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { DatabaseService } from '../../database/database.service';
 import { TipoComprobante } from '../sri/constants';
+import { SriRepositoryService } from '../sri/services/sri-repository.service';
 import {
   CreatePuntoEmisionDto,
   UpdatePuntoEmisionDto,
@@ -366,15 +367,40 @@ export class PuntosEmisionService {
       throw new BadRequestException('El secuencial no puede ser negativo');
     }
 
+    // No se puede retroceder por debajo de un comprobante vigente del ambiente
+    // actual: el número se volvería a usar.
     const result = await this.db.query(
       `UPDATE secuenciales
        SET ultimo_secuencial = $1, updated_at = NOW()
        WHERE punto_emision_id = $2 AND tipo_comprobante = $3
+         AND NOT EXISTS (
+           SELECT 1 FROM comprobantes c
+           JOIN emisores e ON e.id = c.emisor_id
+           WHERE c.punto_emision_id = $2 AND c.tipo_comprobante = $3
+             AND c.ambiente = e.ambiente
+             AND (c.estado IS NULL OR NOT (c.estado = ANY($4)))
+             AND c.secuencial::bigint > $1
+         )
        RETURNING id, punto_emision_id, tipo_comprobante, ultimo_secuencial, updated_at`,
-      [dto.ultimoSecuencial, puntoEmisionId, tipoComprobante],
+      [
+        dto.ultimoSecuencial,
+        puntoEmisionId,
+        tipoComprobante,
+        SriRepositoryService.ESTADOS_LIBERADOS,
+      ],
     );
 
     if (result.rows.length === 0) {
+      const existente = await this.db.queryOne(
+        `SELECT 1 FROM secuenciales
+         WHERE punto_emision_id = $1 AND tipo_comprobante = $2`,
+        [puntoEmisionId, tipoComprobante],
+      );
+      if (existente) {
+        throw new BadRequestException(
+          `Hay comprobantes vigentes con un número mayor que ${dto.ultimoSecuencial}`,
+        );
+      }
       throw new NotFoundException(
         `Secuencial ${tipoComprobante} no encontrado para este punto de emisión`,
       );

@@ -18,6 +18,15 @@ import {
   SriOperationResult,
 } from '../interfaces';
 import { TipoComprobante, Ambiente, TipoEmision } from '../constants';
+import {
+  EmisionOpciones,
+  ESTADOS_RECHAZO,
+  camposReferencia,
+  contextoEvento,
+  resultadoSinRespuesta,
+  usarSecuencialManual,
+} from './emision.helpers';
+import type { EmisorRecord } from '../interfaces/repository.interface';
 
 @Injectable()
 export class NotaCreditoService {
@@ -39,6 +48,7 @@ export class NotaCreditoService {
    */
   async emitirNotaCredito(
     dto: CreateNotaCreditoDto,
+    opciones: EmisionOpciones = {},
   ): Promise<NotaCreditoResponseDto> {
     this.logger.log('Iniciando emisión de nota de crédito');
 
@@ -66,25 +76,35 @@ export class NotaCreditoService {
 
       // Get emisor info from database
       const emisor = await this.repository.findEmisorByRuc(dto.emisor.ruc);
-      const puntoEmisionInfo = emisor
-        ? await this.repository.findPuntoEmision(
-            emisor.id,
-            dto.emisor.establecimiento,
-            dto.emisor.puntoEmision,
-          )
-        : null;
+      // El emisor debe existir y pertenecer al tenant actual
+      if (!emisor) {
+        throw new BadRequestException(
+          `No existe un emisor activo con RUC ${dto.emisor.ruc}`,
+        );
+      }
+      const puntoEmisionInfo = await this.repository.findPuntoEmision(
+        emisor.id,
+        dto.emisor.establecimiento,
+        dto.emisor.puntoEmision,
+      );
+      // Sin punto de emisión no se podría registrar el comprobante: no se envía
+      if (!puntoEmisionInfo) {
+        throw new BadRequestException(
+          `Punto de emisión ${dto.emisor.establecimiento}-${dto.emisor.puntoEmision} no encontrado para emisor ${dto.emisor.ruc}`,
+        );
+      }
 
       // Handle secuencial - auto-generate if not provided
       let secuencial: string;
       if (dto.secuencial) {
-        secuencial = dto.secuencial.padStart(9, '0');
+        secuencial = await usarSecuencialManual(this.repository, {
+          puntoEmisionId: puntoEmisionInfo.punto_emision_id,
+          tipoComprobante: TipoComprobante.NOTA_CREDITO,
+          ambiente,
+          secuencial: dto.secuencial,
+        });
         this.logger.log(`Usando secuencial NC proporcionado: ${secuencial}`);
       } else {
-        if (!puntoEmisionInfo) {
-          throw new BadRequestException(
-            'Para auto-generar secuencial NC, el emisor debe estar registrado en la base de datos',
-          );
-        }
         const nextSecuencial = await this.repository.getNextSecuencial(
           puntoEmisionInfo.punto_emision_id,
           TipoComprobante.NOTA_CREDITO,
@@ -124,7 +144,10 @@ export class NotaCreditoService {
       this.logger.log('XML de nota de crédito generado');
 
       // Verify emisor has certificate in database
-      if (!emisor || !emisor.certificado_p12) {
+      if (
+        !emisor.certificado_nombre ||
+        !emisor.certificado_password_encrypted
+      ) {
         throw new BadRequestException(
           `El emisor ${dto.emisor.ruc} no tiene certificado P12 configurado. ` +
             `Use el endpoint /certificates/upload-cert para subir el certificado.`,
@@ -140,17 +163,11 @@ export class NotaCreditoService {
       );
       this.logger.log('XML de nota de crédito firmado con XAdES-BES');
 
-      const resultado = await this.sriSoapClient.enviarYAutorizar(
-        xmlFirmado,
-        claveAcceso,
-      );
-
-      // Persistir en base de datos
-      if (emisor && puntoEmisionInfo) {
-        await this.persistirNotaCredito(
+      const persistir = (resultadoSri: SriOperationResult) =>
+        this.persistirNotaCredito(
           dto,
           notaCredito,
-          emisor.id,
+          emisor,
           puntoEmisionInfo.punto_emision_id,
           claveAcceso,
           secuencial,
@@ -158,12 +175,49 @@ export class NotaCreditoService {
           tipoEmision,
           xml,
           xmlFirmado,
-          resultado,
+          resultadoSri,
+          opciones,
         );
-      } else {
-        this.logger.warn(
-          'Emisor no encontrado en BD, nota de crédito no persistida',
+
+      await opciones.antesDeEnviar?.(claveAcceso);
+
+      let resultado: SriOperationResult;
+      try {
+        resultado = await this.sriSoapClient.enviarYAutorizar(
+          xmlFirmado,
+          claveAcceso,
         );
+      } catch (error) {
+        // El SRI no respondió — guardar como PENDIENTE para reintento posterior
+        try {
+          await persistir(resultadoSinRespuesta(claveAcceso, error));
+        } catch (persistError) {
+          this.logger.error(
+            `No se pudo registrar ${claveAcceso} como PENDIENTE: ${(persistError as Error).message}`,
+          );
+        }
+        throw error;
+      }
+
+      await persistir(resultado);
+
+      if (resultado.success || resultado.estado === 'AUTORIZADO') {
+        this.eventEmitter.emit('comprobante.autorizado', {
+          ...contextoEvento(emisor, opciones.referencia),
+          claveAcceso,
+          tipoComprobante: TipoComprobante.NOTA_CREDITO,
+          secuencial,
+          fechaAutorizacion: resultado.fechaAutorizacion,
+          numeroAutorizacion: resultado.numeroAutorizacion,
+        });
+      } else if (ESTADOS_RECHAZO.includes(resultado.estado)) {
+        this.eventEmitter.emit('comprobante.rechazado', {
+          ...contextoEvento(emisor, opciones.referencia),
+          claveAcceso,
+          tipoComprobante: TipoComprobante.NOTA_CREDITO,
+          estado: resultado.estado,
+          mensajes: resultado.mensajes,
+        });
       }
 
       return this.mapResultToNotaCreditoResponse(resultado);
@@ -181,7 +235,7 @@ export class NotaCreditoService {
   private async persistirNotaCredito(
     dto: CreateNotaCreditoDto,
     notaCredito: NotaCredito,
-    emisorId: string,
+    emisor: EmisorRecord,
     puntoEmisionId: string,
     claveAcceso: string,
     secuencial: string,
@@ -190,13 +244,15 @@ export class NotaCreditoService {
     xmlSinFirma: string,
     xmlFirmado: string,
     resultado: SriOperationResult,
+    opciones: EmisionOpciones,
   ): Promise<void> {
     try {
       await this.repository.executeInTransaction(async (client) => {
         // 1. Create main comprobante record
         const comprobante = await this.repository.createComprobante(
           {
-            emisor_id: emisorId,
+            emisor_id: emisor.id,
+            ...camposReferencia(opciones.referencia),
             punto_emision_id: puntoEmisionId,
             tipo_comprobante: TipoComprobante.NOTA_CREDITO,
             ambiente,
@@ -327,6 +383,7 @@ export class NotaCreditoService {
         `CRÍTICO: NC ${claveAcceso} autorizada por SRI pero NO persistida: ${(error as Error).message}`,
       );
       this.eventEmitter.emit('comprobante.persistencia_fallida', {
+        ...contextoEvento(emisor, opciones.referencia),
         claveAcceso,
         emisorRuc: dto.emisor.ruc,
         tipoComprobante: TipoComprobante.NOTA_CREDITO,

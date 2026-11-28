@@ -20,6 +20,8 @@ import {
   ApiBody,
   ApiParam,
 } from '@nestjs/swagger';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { UserRole } from '../auth/dto/auth.dto';
 import { ImageService } from './image.service';
 import { formatFileSize } from '../../common/utils/file.utils';
 import {
@@ -28,6 +30,8 @@ import {
 } from '../../common/utils/storage-paths';
 
 @ApiTags('Images')
+// Recursos compartidos por toda la plataforma (no están separados por tenant)
+@Roles(UserRole.SUPERADMIN)
 @Controller('images')
 export class ImageController {
   constructor(private readonly imageService: ImageService) {}

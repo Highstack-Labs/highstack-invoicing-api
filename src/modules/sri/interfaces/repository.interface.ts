@@ -4,6 +4,8 @@
 
 export interface ComprobanteRecord {
   id?: string;
+  /** Lo asigna la base de datos a partir del emisor. */
+  tenant_id?: string;
   emisor_id: string;
   punto_emision_id: string;
   receptor_id?: string;

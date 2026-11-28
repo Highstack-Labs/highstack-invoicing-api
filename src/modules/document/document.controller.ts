@@ -21,6 +21,8 @@ import {
   ApiQuery,
   ApiHeader,
 } from '@nestjs/swagger';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { UserRole } from '../auth/dto/auth.dto';
 import {
   DocumentService,
   SUPPORTED_FORMATS,
@@ -31,6 +33,8 @@ import { formatFileSize } from '../../common/utils/file.utils';
 import { STORAGE_PATHS } from '../../common/utils/storage-paths';
 
 @ApiTags('Documents')
+// Recursos compartidos por toda la plataforma (no están separados por tenant)
+@Roles(UserRole.SUPERADMIN)
 @Controller('documents')
 export class DocumentController {
   private readonly publicUrl: string;

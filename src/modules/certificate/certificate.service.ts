@@ -290,7 +290,26 @@ export class CertificateService {
     fileName: string,
     password: string,
   ): CertificateValidation {
-    const certInfo = this.extractP12CertificateInfo(fileName, password);
+    return this.evaluateValidity(
+      this.extractP12CertificateInfo(fileName, password),
+      fileName,
+    );
+  }
+
+  /**
+   * Valida un P12 en memoria, antes de escribir nada en disco.
+   */
+  validateBuffer(p12Buffer: Buffer, password: string): CertificateValidation {
+    return this.evaluateValidity(
+      this.extractCertInfoFromBuffer(p12Buffer, password),
+      'recibido',
+    );
+  }
+
+  private evaluateValidity(
+    certInfo: ExtractedCertInfo,
+    fileName: string,
+  ): CertificateValidation {
     const now = new Date();
     const expiryDate = certInfo.validity.notAfter;
     const startDate = certInfo.validity.notBefore;

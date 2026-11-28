@@ -120,6 +120,8 @@ describe('GuiaRemisionService — Emisión', () => {
           useValue: {
             findEmisorByRuc: jest.fn().mockResolvedValue(mockEmisor),
             findPuntoEmision: jest.fn().mockResolvedValue(mockPuntoEmision),
+            existeSecuencialVigente: jest.fn().mockResolvedValue(false),
+            registrarSecuencialManual: jest.fn().mockResolvedValue(undefined),
             executeInTransaction: jest.fn(),
             getNextSecuencial: jest.fn().mockResolvedValue('000000016'),
             createComprobante: jest.fn().mockResolvedValue({ id: 'comp-uuid-1' }),
@@ -145,6 +147,7 @@ describe('GuiaRemisionService — Emisión', () => {
             validarIdentificacion: jest.fn(),
             validarTipoIdentificacionCatalogo: jest.fn().mockResolvedValue(undefined),
             getDefaultAmbiente: jest.fn().mockReturnValue(Ambiente.PRUEBAS),
+            injectProveedorRucInfoAdicional: jest.fn(async (campos) => campos),
           },
         },
         {
@@ -237,10 +240,11 @@ describe('GuiaRemisionService — Emisión', () => {
   // ==========================================
   // U-GR-05: Emisor sin certificado P12
   // ==========================================
-  it('U-GR-05: Emisor sin certificado P12 → lanza BadRequestException', async () => {
+  it('U-GR-05: Emisor sin certificado → lanza BadRequestException', async () => {
     repository.findEmisorByRuc.mockResolvedValue({
       ...mockEmisor,
-      certificado_p12: null,
+      certificado_nombre: null,
+      certificado_password_encrypted: null,
     } as any);
 
     await expect(service.emitirGuiaRemision(createValidDto())).rejects.toThrow(BadRequestException);

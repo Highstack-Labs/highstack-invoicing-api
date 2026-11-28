@@ -16,6 +16,14 @@ import {
   SriOperationResult,
 } from '../interfaces';
 import { TipoComprobante, Ambiente, TipoEmision } from '../constants';
+import {
+  EmisionOpciones,
+  camposReferencia,
+  contextoEvento,
+  resultadoSinRespuesta,
+  usarSecuencialManual,
+} from './emision.helpers';
+import type { EmisorRecord } from '../interfaces/repository.interface';
 
 @Injectable()
 export class GuiaRemisionService {
@@ -37,6 +45,7 @@ export class GuiaRemisionService {
    */
   async emitirGuiaRemision(
     dto: CreateGuiaRemisionDto,
+    opciones: EmisionOpciones = {},
   ): Promise<GuiaRemisionResponseDto> {
     this.logger.log('Iniciando emisión de guía de remisión');
 
@@ -67,25 +76,35 @@ export class GuiaRemisionService {
 
       // Get emisor info from database
       const emisor = await this.repository.findEmisorByRuc(dto.emisor.ruc);
-      const puntoEmisionInfo = emisor
-        ? await this.repository.findPuntoEmision(
-            emisor.id,
-            dto.emisor.establecimiento,
-            dto.emisor.puntoEmision,
-          )
-        : null;
+      // El emisor debe existir y pertenecer al tenant actual
+      if (!emisor) {
+        throw new BadRequestException(
+          `No existe un emisor activo con RUC ${dto.emisor.ruc}`,
+        );
+      }
+      const puntoEmisionInfo = await this.repository.findPuntoEmision(
+        emisor.id,
+        dto.emisor.establecimiento,
+        dto.emisor.puntoEmision,
+      );
+      // Sin punto de emisión no se podría registrar el comprobante: no se envía
+      if (!puntoEmisionInfo) {
+        throw new BadRequestException(
+          `Punto de emisión ${dto.emisor.establecimiento}-${dto.emisor.puntoEmision} no encontrado para emisor ${dto.emisor.ruc}`,
+        );
+      }
 
       // Handle secuencial - auto-generate if not provided
       let secuencial: string;
       if (dto.secuencial) {
-        secuencial = dto.secuencial.padStart(9, '0');
+        secuencial = await usarSecuencialManual(this.repository, {
+          puntoEmisionId: puntoEmisionInfo.punto_emision_id,
+          tipoComprobante: TipoComprobante.GUIA_REMISION,
+          ambiente,
+          secuencial: dto.secuencial,
+        });
         this.logger.log(`Usando secuencial GR proporcionado: ${secuencial}`);
       } else {
-        if (!puntoEmisionInfo) {
-          throw new BadRequestException(
-            'Para auto-generar secuencial GR, el emisor debe estar registrado en la base de datos',
-          );
-        }
         const nextSecuencial = await this.repository.getNextSecuencial(
           puntoEmisionInfo.punto_emision_id,
           TipoComprobante.GUIA_REMISION,
@@ -125,7 +144,10 @@ export class GuiaRemisionService {
       this.logger.log('XML de guía de remisión generado');
 
       // Verify emisor has certificate in database
-      if (!emisor || !emisor.certificado_p12) {
+      if (
+        !emisor.certificado_nombre ||
+        !emisor.certificado_password_encrypted
+      ) {
         throw new BadRequestException(
           `El emisor ${dto.emisor.ruc} no tiene certificado P12 configurado. ` +
             `Use el endpoint /certificates/upload-cert para subir el certificado.`,
@@ -141,17 +163,11 @@ export class GuiaRemisionService {
       );
       this.logger.log('XML de guía de remisión firmado con XAdES-BES');
 
-      const resultado = await this.sriSoapClient.enviarYAutorizar(
-        xmlFirmado,
-        claveAcceso,
-      );
-
-      // Persistir en base de datos
-      if (emisor && puntoEmisionInfo) {
-        await this.persistirGuiaRemision(
+      const persistir = (resultadoSri: SriOperationResult) =>
+        this.persistirGuiaRemision(
           dto,
           guiaRemision,
-          emisor.id,
+          emisor,
           puntoEmisionInfo.punto_emision_id,
           claveAcceso,
           secuencial,
@@ -159,13 +175,31 @@ export class GuiaRemisionService {
           tipoEmision,
           xml,
           xmlFirmado,
-          resultado,
+          resultadoSri,
+          opciones,
         );
-      } else {
-        this.logger.warn(
-          'Emisor no encontrado en BD, guía de remisión no persistida',
+
+      await opciones.antesDeEnviar?.(claveAcceso);
+
+      let resultado: SriOperationResult;
+      try {
+        resultado = await this.sriSoapClient.enviarYAutorizar(
+          xmlFirmado,
+          claveAcceso,
         );
+      } catch (error) {
+        // El SRI no respondió — guardar como PENDIENTE para reintento posterior
+        try {
+          await persistir(resultadoSinRespuesta(claveAcceso, error));
+        } catch (persistError) {
+          this.logger.error(
+            `No se pudo registrar ${claveAcceso} como PENDIENTE: ${(persistError as Error).message}`,
+          );
+        }
+        throw error;
       }
+
+      await persistir(resultado);
 
       return this.mapResultToGuiaRemisionResponse(resultado);
     } catch (error) {
@@ -182,7 +216,7 @@ export class GuiaRemisionService {
   private async persistirGuiaRemision(
     dto: CreateGuiaRemisionDto,
     guiaRemision: GuiaRemision,
-    emisorId: string,
+    emisor: EmisorRecord,
     puntoEmisionId: string,
     claveAcceso: string,
     secuencial: string,
@@ -191,13 +225,15 @@ export class GuiaRemisionService {
     xmlSinFirma: string,
     xmlFirmado: string,
     resultado: SriOperationResult,
+    opciones: EmisionOpciones,
   ): Promise<void> {
     try {
       await this.repository.executeInTransaction(async (client) => {
         // 1. Create main comprobante record
         const comprobante = await this.repository.createComprobante(
           {
-            emisor_id: emisorId,
+            emisor_id: emisor.id,
+            ...camposReferencia(opciones.referencia),
             punto_emision_id: puntoEmisionId,
             tipo_comprobante: TipoComprobante.GUIA_REMISION,
             ambiente,
@@ -318,6 +354,7 @@ export class GuiaRemisionService {
         `CRÍTICO: GR ${claveAcceso} autorizada por SRI pero NO persistida: ${(error as Error).message}`,
       );
       this.eventEmitter.emit('comprobante.persistencia_fallida', {
+        ...contextoEvento(emisor, opciones.referencia),
         claveAcceso,
         emisorRuc: dto.emisor.ruc,
         tipoComprobante: TipoComprobante.GUIA_REMISION,

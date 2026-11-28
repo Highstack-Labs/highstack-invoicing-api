@@ -2,7 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { ServeStaticModule } from '@nestjs/serve-static';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
-import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
+import { ThrottlerModule } from '@nestjs/throttler';
 import { join } from 'path';
 
 import configuration from './config/configuration';
@@ -12,6 +12,9 @@ import { EncryptionModule } from './common/services/encryption.module';
 import { AuditModule } from './common/services/audit.module';
 import { AuditInterceptor } from './common/interceptors/audit.interceptor';
 import { QueueModule } from './common/queues/queue.module';
+import { TenantContextInterceptor } from './common/tenant/tenant-context.interceptor';
+import { AppThrottlerGuard } from './modules/service-auth/throttler.guards';
+import { InternalApiModule } from './modules/internal-api/internal-api.module';
 import { RedisCacheModule } from './common/cache/redis-cache.module';
 
 // Database Module
@@ -65,6 +68,8 @@ import { EventEmitterModule } from '@nestjs/event-emitter';
     ServeStaticModule.forRootAsync({
       imports: [ConfigModule],
       useFactory: (configService: ConfigService) => {
+        // Sin autenticación ni separación por tenant: solo si se pide
+        if (!configService.get<boolean>('files.servePublic')) return [];
         const pdfDir = configService.get<string>('directories.pdfs')!;
         return [
           {
@@ -118,6 +123,7 @@ import { EventEmitterModule } from '@nestjs/event-emitter';
     PuntosEmisionModule,
     RealtimeModule,
     CatalogosModule,
+    InternalApiModule,
   ],
   providers: [
     // Guard JWT global — protege todos los endpoints excepto @Public()
@@ -133,7 +139,12 @@ import { EventEmitterModule } from '@nestjs/event-emitter';
     // Guard de rate limiting global
     {
       provide: APP_GUARD,
-      useClass: ThrottlerGuard,
+      useClass: AppThrottlerGuard,
+    },
+    // Alcance de datos por tenant (debe ir antes que los demás interceptores)
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: TenantContextInterceptor,
     },
     // Interceptor de auditoría global
     {

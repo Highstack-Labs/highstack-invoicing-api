@@ -33,6 +33,8 @@ import {
   ApiConsumes,
   ApiBody,
 } from '@nestjs/swagger';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { UserRole } from '../auth/dto/auth.dto';
 import { PdfService } from './pdf.service';
 import { TemplateService } from '../template/template.service';
 import {
@@ -46,6 +48,8 @@ import {
 } from '../../common/utils/storage-paths';
 
 @ApiTags('Generate PDF')
+// Recursos compartidos por toda la plataforma (no están separados por tenant)
+@Roles(UserRole.SUPERADMIN)
 @Controller('generate-pdf')
 export class PdfController {
   private readonly publicUrl: string;

@@ -17,6 +17,7 @@ import {
 import * as forge from 'node-forge';
 import { EncryptionService } from '../../common/services/encryption.service';
 import { JwtPayload, UserRole } from '../auth/dto/auth.dto';
+import { TenantContext } from '../../common/tenant/tenant-context';
 
 @Injectable()
 export class EmisoresService {
@@ -117,6 +118,9 @@ export class EmisoresService {
    * FIX P3: Listar emisores filtrados por tenant — previene data leakage
    */
   async findAllByTenant(tenantId: string, query: QueryEmisoresDto): Promise<PaginatedEmisoresResponseDto> {
+    if (!tenantId) {
+      throw new ForbiddenException('Tu usuario no pertenece a ningún tenant');
+    }
     const limit = query.limit ?? 20;
     const cursor = query.cursor;
 
@@ -206,10 +210,8 @@ export class EmisoresService {
       return emisor;
     }
 
-    if (
-      !user.tenantId ||
-      (emisor.tenantId && emisor.tenantId !== user.tenantId)
-    ) {
+    // Un emisor sin tenant no pertenece a nadie: solo SUPERADMIN lo ve
+    if (!user.tenantId || emisor.tenantId !== user.tenantId) {
       this.logger.warn(
         `IDOR blocked: user ${user.sub} (tenant ${user.tenantId}) tried to access emisor ${emisorId} (tenant ${emisor.tenantId})`,
       );
@@ -238,10 +240,8 @@ export class EmisoresService {
       return emisor;
     }
 
-    if (
-      !user.tenantId ||
-      (emisor.tenantId && emisor.tenantId !== user.tenantId)
-    ) {
+    // Un emisor sin tenant no pertenece a nadie: solo SUPERADMIN lo ve
+    if (!user.tenantId || emisor.tenantId !== user.tenantId) {
       this.logger.warn(
         `IDOR blocked: user ${user.sub} (tenant ${user.tenantId}) tried to access RUC ${ruc} (tenant ${emisor.tenantId})`,
       );
@@ -282,8 +282,16 @@ export class EmisoresService {
   }
 
   async create(dto: CreateEmisorDto): Promise<EmisorResponseDto> {
-    // Verificar si ya existe
-    const existing = await this.findByRuc(dto.ruc);
+    if (!dto.tenantId) {
+      throw new BadRequestException(
+        'El campo tenantId es requerido: todo emisor pertenece a un tenant',
+      );
+    }
+
+    // El RUC es único en toda la plataforma, así que se busca sin filtro
+    const existing = await TenantContext.runAsSystem(() =>
+      this.findByRuc(dto.ruc),
+    );
     if (existing) {
       throw new BadRequestException(`Ya existe un emisor con RUC ${dto.ruc}`);
     }
@@ -295,30 +303,48 @@ export class EmisoresService {
       );
     }
 
-    const result = await this.db.query(
-      `INSERT INTO emisores (
-        ruc, razon_social, nombre_comercial, direccion_matriz,
-        obligado_contabilidad, contribuyente_especial, agente_retencion,
-        contribuyente_rimpe, ambiente, estado, tenant_id
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-      RETURNING id`,
-      [
-        dto.ruc,
-        dto.razonSocial,
-        dto.nombreComercial || null,
-        dto.direccionMatriz,
-        dto.obligadoContabilidad ?? false,
-        dto.contribuyenteEspecial || null,
-        dto.agenteRetencion || null,
-        dto.contribuyenteRimpe ?? false,
-        this.toAmbienteCodigo(dto.ambiente),
-        EmisorEstado.ACTIVO,
-        dto.tenantId || null,
-      ],
-    );
+    const result = await this.insertarEmisor([
+      dto.ruc,
+      dto.razonSocial,
+      dto.nombreComercial || null,
+      dto.direccionMatriz,
+      dto.obligadoContabilidad ?? false,
+      dto.contribuyenteEspecial || null,
+      dto.agenteRetencion || null,
+      dto.contribuyenteRimpe ?? false,
+      this.toAmbienteCodigo(dto.ambiente),
+      EmisorEstado.ACTIVO,
+      dto.tenantId,
+    ]);
 
     this.logger.log(`Emisor creado: ${dto.ruc} - ${dto.razonSocial}`);
     return this.findOne(result.rows[0].id);
+  }
+
+  /** Inserta traduciendo las restricciones de la base de datos. */
+  private async insertarEmisor(values: unknown[]) {
+    try {
+      return await this.db.query(
+        `INSERT INTO emisores (
+          ruc, razon_social, nombre_comercial, direccion_matriz,
+          obligado_contabilidad, contribuyente_especial, agente_retencion,
+          contribuyente_rimpe, ambiente, estado, tenant_id
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+        RETURNING id`,
+        values,
+      );
+    } catch (error) {
+      const code = (error as { code?: string }).code;
+      if (code === '23505') {
+        throw new BadRequestException(
+          `Ya existe un emisor con RUC ${String(values[0])}`,
+        );
+      }
+      if (code === '23503') {
+        throw new BadRequestException('El tenant indicado no existe');
+      }
+      throw error;
+    }
   }
 
   async update(id: string, dto: UpdateEmisorDto): Promise<EmisorResponseDto> {

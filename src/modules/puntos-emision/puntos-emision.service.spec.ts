@@ -483,6 +483,23 @@ describe('PuntosEmisionService', () => {
         service.updateSecuencial('emisor-uuid-1', 'pe-uuid-1', '07', updateDto),
       ).rejects.toThrow(NotFoundException);
     });
+
+    it('no permite retroceder por debajo de un comprobante vigente', async () => {
+      db.query
+        .mockResolvedValueOnce({ rows: [mockPuntoRow] } as any)
+        .mockResolvedValueOnce({ rows: [] } as any)
+        .mockResolvedValueOnce({ rows: [] } as any); // UPDATE bloqueado
+      db.queryOne.mockResolvedValueOnce({ uno: 1 } as any); // el contador existe
+
+      await expect(
+        service.updateSecuencial('emisor-uuid-1', 'pe-uuid-1', '01', updateDto),
+      ).rejects.toThrow('comprobantes vigentes');
+
+      const [sql, values] = db.query.mock.calls.at(-1) as any;
+      expect(sql).toContain('NOT EXISTS');
+      expect(sql).toContain('c.ambiente = e.ambiente');
+      expect(values[3]).toContain('ANULADO');
+    });
   });
 
   // ─── mapToResponse (cobertura indirecta) ────────────────────────────────

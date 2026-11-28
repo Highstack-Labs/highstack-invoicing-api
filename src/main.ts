@@ -7,6 +7,7 @@ import helmet from 'helmet';
 import { AppModule } from './app.module';
 import { AllExceptionsFilter } from './common/filters/http-exception.filter';
 import { STORAGE_PATHS } from './common/utils/storage-paths';
+import { corsOptionsDelegate } from './common/http/cors';
 
 /**
  * Detect which environment file is being used
@@ -40,21 +41,7 @@ async function bootstrap() {
   );
   const allowedOrigins = allowedOriginsStr.split(',').map((o) => o.trim());
 
-  app.enableCors({
-    origin: (origin, callback) => {
-      if (!origin) {
-        if (nodeEnv === 'production') {
-          return callback(new Error('CORS: Origin requerido en producción'));
-        }
-        return callback(null, true);
-      }
-      if (allowedOrigins.includes(origin)) return callback(null, true);
-      callback(new Error('CORS: Origen no permitido'));
-    },
-    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Tenant-ID', 'X-Output-Format'],
-    credentials: true,
-  });
+  app.enableCors(corsOptionsDelegate({ allowedOrigins, nodeEnv }));
 
   // ===== VALIDACIÓN GLOBAL =====
   app.useGlobalPipes(
@@ -97,6 +84,18 @@ Todos los endpoints requieren un token JWT.
       },
       'JWT',
     )
+    .addBearerAuth(
+      {
+        type: 'http',
+        scheme: 'bearer',
+        bearerFormat: 'JWT',
+        description:
+          'Token de servicio firmado por el sistema clínico (rutas /internal)',
+      },
+      'service',
+    )
+    .addTag('Interno - Configuración', 'API servidor-a-servidor por clínica')
+    .addTag('Interno - Comprobantes', 'Emisión y consulta para el sistema clínico')
     .addTag('Auth - Autenticación', 'Login, registro y gestión de usuarios')
     .addTag('Status', 'Estado del servidor y health checks')
     .addTag(
