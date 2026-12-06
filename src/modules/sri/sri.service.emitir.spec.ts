@@ -6,6 +6,7 @@ import { SriSoapClient, FacturaService, NotaCreditoService, NotaDebitoService, R
 import { SriRepositoryService } from './services/sri-repository.service';
 import { XmlStorageService } from './services/xml-storage.service';
 import { DatabaseService } from '../../database';
+import { TenantContext } from '../../common/tenant/tenant-context';
 import { CreateFacturaDto } from './dto';
 import { TipoIdentificacion, FormaPago } from './constants';
 
@@ -50,6 +51,9 @@ describe('SriService — Emisión Factura', () => {
   }
 
   beforeEach(async () => {
+    jest
+      .spyOn(TenantContext, 'require')
+      .mockReturnValue({ kind: 'tenant', tenantId: 'tenant-abc' });
     emisionQueue = { add: jest.fn().mockResolvedValue({ id: 'job-123' }) };
 
     const module = await Test.createTestingModule({
@@ -105,7 +109,13 @@ describe('SriService — Emisión Factura', () => {
 
     const result = await service.emitirFactura(createValidDto());
 
-    expect(emisionQueue.add).toHaveBeenCalledWith('emision', expect.objectContaining({ tipo: 'FACTURA' }));
+    expect(emisionQueue.add).toHaveBeenCalledWith(
+      'emision',
+      expect.objectContaining({
+        tipo: 'FACTURA',
+        scope: { kind: 'tenant', tenantId: 'tenant-abc' },
+      }),
+    );
     expect(result).toEqual({
       mensaje: 'Factura encolada para emisión asíncrona',
       jobId: 'job-123',
@@ -131,7 +141,7 @@ describe('SriService — Emisión Factura', () => {
 
     const result = await service.emitirFactura(createValidDto());
 
-    expect(facturaService.emitirFactura).toHaveBeenCalledWith(expect.any(Object));
+    expect(facturaService.emitirFactura).toHaveBeenCalledWith(expect.any(Object), undefined);
     expect(emisionQueue.add).not.toHaveBeenCalled();
     expect((result as any).success).toBe(true);
   });
@@ -152,7 +162,7 @@ describe('SriService — Emisión Factura', () => {
 
     const result = await service.emitirFactura(createValidDto());
 
-    expect(facturaService.emitirFactura).toHaveBeenCalledWith(expect.any(Object));
+    expect(facturaService.emitirFactura).toHaveBeenCalledWith(expect.any(Object), undefined);
     expect(emisionQueue.add).not.toHaveBeenCalled();
     expect((result as any).success).toBe(true);
   });

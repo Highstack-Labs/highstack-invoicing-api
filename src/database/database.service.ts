@@ -8,6 +8,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { TenantContext } from '../common/tenant/tenant-context';
 
 @Injectable()
 export class DatabaseService implements OnModuleInit, OnModuleDestroy {
@@ -16,6 +17,11 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
 
   // Regex para validar identificadores SQL (tablas, columnas)
   private static readonly SAFE_IDENTIFIER = /^[a-zA-Z_][a-zA-Z0-9_.]*$/;
+
+  /** Con RLS activo, cada consulta declara el tenant en la sesión de Postgres. */
+  private get rlsEnabled(): boolean {
+    return this.configService.get<boolean>('database.rls') === true;
+  }
 
   constructor(private configService: ConfigService) {}
 
@@ -65,6 +71,59 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       );
       this.pool = undefined;
     }
+
+    // Fuera del try: si RLS está pedido pero no es efectivo, no se arranca.
+    if (this.pool && this.rlsEnabled) {
+      await this.assertRlsEffective();
+    }
+  }
+
+  /**
+   * RLS se ignora para superusuarios y roles BYPASSRLS, y no existe si falta la
+   * migración. En ambos casos creer que protege sería peor que no tenerlo.
+   */
+  private async assertRlsEffective(): Promise<void> {
+    const role = await this.pool!.query<{
+      rolsuper: boolean;
+      rolbypassrls: boolean;
+    }>(
+      'SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user',
+    );
+    if (role.rows[0]?.rolsuper || role.rows[0]?.rolbypassrls) {
+      throw new Error(
+        'DB_RLS_ENABLED=true pero el usuario de base de datos es superusuario o tiene BYPASSRLS: ' +
+          'PostgreSQL ignoraría las políticas. Use un rol sin esos privilegios.',
+      );
+    }
+
+    const policies = await this.pool!.query<{ protegidas: string }>(
+      `SELECT count(*) AS protegidas
+       FROM pg_policies p
+       JOIN pg_class c ON c.relname = p.tablename
+       JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = p.schemaname
+       WHERE p.policyname = 'tenant_isolation' AND c.relrowsecurity
+         AND p.tablename IN ('emisores', 'comprobantes', 'webhook_configs', 'idempotencia')`,
+    );
+    if (Number(policies.rows[0]?.protegidas) < 4) {
+      throw new Error(
+        'DB_RLS_ENABLED=true pero faltan las políticas. Ejecute database/migrations/002_rls.sql.',
+      );
+    }
+    this.logger.log('Row Level Security activo');
+  }
+
+  /** Declara en la transacción actual el alcance de datos vigente. */
+  private async applyTenantScope(client: PoolClient): Promise<void> {
+    const scope = TenantContext.get();
+    // Sin alcance no se declara nada: las políticas ocultan todas las filas.
+    if (!scope) return;
+    await client.query(
+      `SELECT set_config('app.tenant_id', $1, true), set_config('app.bypass_rls', $2, true)`,
+      [
+        scope.kind === 'tenant' ? scope.tenantId : '',
+        scope.kind === 'system' ? 'on' : 'off',
+      ],
+    );
   }
 
   async onModuleDestroy() {
@@ -111,7 +170,10 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     );
 
     try {
-      const result = await this.pool.query<T>(text, params);
+      const result =
+        this.rlsEnabled && TenantContext.get()
+          ? await this.transaction((client) => client.query<T>(text, params))
+          : await this.pool.query<T>(text, params);
       const duration = Date.now() - start;
 
       // Solo loguear operación y latencia — nunca el SQL crudo
@@ -174,6 +236,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     const client = await this.getClient();
     try {
       await client.query('BEGIN');
+      if (this.rlsEnabled) await this.applyTenantScope(client);
       const result = await callback(client);
       await client.query('COMMIT');
       return result;

@@ -5,6 +5,7 @@ import request from 'supertest';
 import { App } from 'supertest/types';
 import { SriController } from '../src/modules/sri/sri.controller';
 import { SriService } from '../src/modules/sri/sri.service';
+import { RideService } from '../src/modules/sri/services/ride.service';
 import { EmisoresService } from '../src/modules/emisores/emisores.service';
 import { ConfigService } from '@nestjs/config';
 import { JwtAuthGuard } from '../src/modules/auth/guards/jwt-auth.guard';
@@ -127,6 +128,7 @@ describe('SRI Consultas — Integration Tests (supertest)', () => {
             sincronizarConSri: jest.fn().mockResolvedValue(mockSincronizacion),
           },
         },
+        { provide: RideService, useValue: { generarRide: jest.fn() } },
         {
           provide: EmisoresService,
           useValue: {

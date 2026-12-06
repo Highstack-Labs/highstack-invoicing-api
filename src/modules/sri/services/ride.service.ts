@@ -588,12 +588,12 @@ export class RideService {
       puntoEmision: comprobante.punto_emision || '',
       secuencial: comprobante.secuencial || '',
       numeroComprobante: `${comprobante.establecimiento || ''}-${comprobante.punto_emision || ''}-${comprobante.secuencial || ''}`,
-      fechaEmisionFormato: this.formatFecha(comprobante.fecha_emision),
+      fechaEmisionFormato: this.formatFechaEmision(comprobante.fecha_emision),
       claveAcceso: comprobante.clave_acceso || '',
       estado: comprobante.estado || '',
       numAutorizacion: comprobante.num_autorizacion || '',
       fechaAutorizacionFormato: this.formatFecha(
-        comprobante.fecha_autorizacion,
+        comprobante.fecha_autorizacion || comprobante.created_at,
       ),
 
       // Comprador
@@ -627,7 +627,7 @@ export class RideService {
           moneda,
         ),
         subtotalFormato: this.formatMoneda(
-          parseFloat(d.precio_total_sin_impuesto) || 0,
+          parseFloat(d.precio_total_sin_impuesto ?? d.subtotal) || 0,
           moneda,
         ),
         impuestos: impuestosByDetalle[d.id] || [],
@@ -664,13 +664,36 @@ export class RideService {
   }
 
   /**
+   * Formatea una fecha de emisión al formato DD/MM/YYYY
+   */
+  private formatFechaEmision(fecha: string | Date | null | undefined): string {
+    if (!fecha) return '';
+    if (typeof fecha === 'string') {
+      const trimmed = fecha.trim();
+      if (/^\d{2}\/\d{2}\/\d{4}$/.test(trimmed)) return trimmed;
+      const isoMatch = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})/);
+      if (isoMatch) return `${isoMatch[3]}/${isoMatch[2]}/${isoMatch[1]}`;
+    }
+    try {
+      const date = fecha instanceof Date ? fecha : new Date(fecha);
+      if (isNaN(date.getTime())) return String(fecha);
+      const dd = String(date.getDate()).padStart(2, '0');
+      const mm = String(date.getMonth() + 1).padStart(2, '0');
+      const yyyy = date.getFullYear();
+      return `${dd}/${mm}/${yyyy}`;
+    } catch {
+      return String(fecha);
+    }
+  }
+
+  /**
    * Formatea una fecha al formato DD/MM/YYYY HH:mm:ss
    */
-  private formatFecha(fecha: string | null | undefined): string {
+  private formatFecha(fecha: string | Date | null | undefined): string {
     if (!fecha) return '';
     try {
-      const date = new Date(fecha);
-      if (isNaN(date.getTime())) return fecha;
+      const date = fecha instanceof Date ? fecha : new Date(fecha);
+      if (isNaN(date.getTime())) return String(fecha);
       const dd = String(date.getDate()).padStart(2, '0');
       const mm = String(date.getMonth() + 1).padStart(2, '0');
       const yyyy = date.getFullYear();
@@ -679,7 +702,7 @@ export class RideService {
       const ss = String(date.getSeconds()).padStart(2, '0');
       return `${dd}/${mm}/${yyyy} ${hh}:${min}:${ss}`;
     } catch {
-      return fecha;
+      return String(fecha);
     }
   }
 

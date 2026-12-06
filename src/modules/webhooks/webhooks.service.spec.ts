@@ -449,7 +449,7 @@ describe('WebhooksService', () => {
       await service.emit('comprobante.autorizado', { data: 'test' }, 'emisor-uuid-1');
 
       const queryCall = db.query.mock.calls[0];
-      expect(queryCall[0]).toContain('emisor_id IS NULL OR emisor_id = $2');
+      expect(queryCall[0]).toContain('emisor_id IS NULL OR emisor_id = $3');
       expect(queryCall[1]).toContain('emisor-uuid-1');
     });
   });

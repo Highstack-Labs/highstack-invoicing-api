@@ -40,6 +40,7 @@ describe('AuthController', () => {
             refreshToken: jest.fn(),
             register: jest.fn(),
             changePassword: jest.fn(),
+            getProfile: jest.fn(),
           },
         },
       ],
@@ -131,30 +132,24 @@ describe('AuthController', () => {
   });
 
   describe('GET /auth/me', () => {
-    it('debe retornar los datos del usuario autenticado', () => {
-      const result = controller.getProfile(mockUser);
-
-      expect(result).toEqual({
+    it('debe consultar el perfil del usuario autenticado', async () => {
+      const profile = {
         id: mockUser.sub,
         email: mockUser.email,
         rol: mockUser.rol,
         tenantId: mockUser.tenantId,
-      });
+      };
+      authService.getProfile.mockResolvedValueOnce(profile as any);
+
+      await expect(controller.getProfile(mockUser)).resolves.toEqual(profile);
     });
 
-    it('debe retornar el id desde sub del payload', () => {
-      const userWithTenant: JwtPayload = {
-        ...mockUser,
-        sub: 'tenant-user-uuid',
-        tenantId: 'tenant-abc',
-        rol: UserRole.ADMIN,
-      };
+    it('debe usar el sub del token, no datos enviados por el cliente', async () => {
+      authService.getProfile.mockResolvedValueOnce({} as any);
 
-      const result = controller.getProfile(userWithTenant);
+      await controller.getProfile({ ...mockUser, sub: 'tenant-user-uuid' });
 
-      expect(result.id).toBe('tenant-user-uuid');
-      expect(result.tenantId).toBe('tenant-abc');
-      expect(result.rol).toBe(UserRole.ADMIN);
+      expect(authService.getProfile).toHaveBeenCalledWith('tenant-user-uuid');
     });
   });
 

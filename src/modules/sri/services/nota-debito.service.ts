@@ -18,6 +18,14 @@ import {
   SriOperationResult,
 } from '../interfaces';
 import { TipoComprobante, Ambiente, TipoEmision } from '../constants';
+import {
+  EmisionOpciones,
+  camposReferencia,
+  contextoEvento,
+  resultadoSinRespuesta,
+  usarSecuencialManual,
+} from './emision.helpers';
+import type { EmisorRecord } from '../interfaces/repository.interface';
 
 @Injectable()
 export class NotaDebitoService {
@@ -40,6 +48,7 @@ export class NotaDebitoService {
    */
   async emitirNotaDebito(
     dto: CreateNotaDebitoDto,
+    opciones: EmisionOpciones = {},
   ): Promise<NotaDebitoResponseDto> {
     this.logger.log('Iniciando emisión de nota de débito');
 
@@ -78,25 +87,35 @@ export class NotaDebitoService {
 
       // Get emisor info from database
       const emisor = await this.repository.findEmisorByRuc(dto.emisor.ruc);
-      const puntoEmisionInfo = emisor
-        ? await this.repository.findPuntoEmision(
-            emisor.id,
-            dto.emisor.establecimiento,
-            dto.emisor.puntoEmision,
-          )
-        : null;
+      // El emisor debe existir y pertenecer al tenant actual
+      if (!emisor) {
+        throw new BadRequestException(
+          `No existe un emisor activo con RUC ${dto.emisor.ruc}`,
+        );
+      }
+      const puntoEmisionInfo = await this.repository.findPuntoEmision(
+        emisor.id,
+        dto.emisor.establecimiento,
+        dto.emisor.puntoEmision,
+      );
+      // Sin punto de emisión no se podría registrar el comprobante: no se envía
+      if (!puntoEmisionInfo) {
+        throw new BadRequestException(
+          `Punto de emisión ${dto.emisor.establecimiento}-${dto.emisor.puntoEmision} no encontrado para emisor ${dto.emisor.ruc}`,
+        );
+      }
 
       // Handle secuencial - auto-generate if not provided
       let secuencial: string;
       if (dto.secuencial) {
-        secuencial = dto.secuencial.padStart(9, '0');
+        secuencial = await usarSecuencialManual(this.repository, {
+          puntoEmisionId: puntoEmisionInfo.punto_emision_id,
+          tipoComprobante: TipoComprobante.NOTA_DEBITO,
+          ambiente,
+          secuencial: dto.secuencial,
+        });
         this.logger.log(`Usando secuencial ND proporcionado: ${secuencial}`);
       } else {
-        if (!puntoEmisionInfo) {
-          throw new BadRequestException(
-            'Para auto-generar secuencial ND, el emisor debe estar registrado en la base de datos',
-          );
-        }
         const nextSecuencial = await this.repository.getNextSecuencial(
           puntoEmisionInfo.punto_emision_id,
           TipoComprobante.NOTA_DEBITO,
@@ -136,7 +155,10 @@ export class NotaDebitoService {
       this.logger.log('XML de nota de débito generado');
 
       // Verify emisor has certificate in database
-      if (!emisor || !emisor.certificado_p12) {
+      if (
+        !emisor.certificado_nombre ||
+        !emisor.certificado_password_encrypted
+      ) {
         throw new BadRequestException(
           `El emisor ${dto.emisor.ruc} no tiene certificado P12 configurado. ` +
             `Use el endpoint /certificates/upload-cert para subir el certificado.`,
@@ -152,17 +174,11 @@ export class NotaDebitoService {
       );
       this.logger.log('XML de nota de débito firmado con XAdES-BES');
 
-      const resultado = await this.sriSoapClient.enviarYAutorizar(
-        xmlFirmado,
-        claveAcceso,
-      );
-
-      // Persistir en base de datos
-      if (emisor && puntoEmisionInfo) {
-        await this.persistirNotaDebito(
+      const persistir = (resultadoSri: SriOperationResult) =>
+        this.persistirNotaDebito(
           dto,
           notaDebito,
-          emisor.id,
+          emisor,
           puntoEmisionInfo.punto_emision_id,
           claveAcceso,
           secuencial,
@@ -170,13 +186,31 @@ export class NotaDebitoService {
           tipoEmision,
           xml,
           xmlFirmado,
-          resultado,
+          resultadoSri,
+          opciones,
         );
-      } else {
-        this.logger.warn(
-          'Emisor no encontrado en BD, nota de débito no persistida',
+
+      await opciones.antesDeEnviar?.(claveAcceso);
+
+      let resultado: SriOperationResult;
+      try {
+        resultado = await this.sriSoapClient.enviarYAutorizar(
+          xmlFirmado,
+          claveAcceso,
         );
+      } catch (error) {
+        // El SRI no respondió — guardar como PENDIENTE para reintento posterior
+        try {
+          await persistir(resultadoSinRespuesta(claveAcceso, error));
+        } catch (persistError) {
+          this.logger.error(
+            `No se pudo registrar ${claveAcceso} como PENDIENTE: ${(persistError as Error).message}`,
+          );
+        }
+        throw error;
       }
+
+      await persistir(resultado);
 
       return this.mapResultToNotaDebitoResponse(resultado);
     } catch (error) {
@@ -193,7 +227,7 @@ export class NotaDebitoService {
   private async persistirNotaDebito(
     dto: CreateNotaDebitoDto,
     notaDebito: NotaDebito,
-    emisorId: string,
+    emisor: EmisorRecord,
     puntoEmisionId: string,
     claveAcceso: string,
     secuencial: string,
@@ -202,13 +236,15 @@ export class NotaDebitoService {
     xmlSinFirma: string,
     xmlFirmado: string,
     resultado: SriOperationResult,
+    opciones: EmisionOpciones,
   ): Promise<void> {
     try {
       await this.repository.executeInTransaction(async (client) => {
         // 1. Create main comprobante record
         const comprobante = await this.repository.createComprobante(
           {
-            emisor_id: emisorId,
+            emisor_id: emisor.id,
+            ...camposReferencia(opciones.referencia),
             punto_emision_id: puntoEmisionId,
             tipo_comprobante: TipoComprobante.NOTA_DEBITO,
             ambiente,
@@ -310,6 +346,7 @@ export class NotaDebitoService {
         `CRÍTICO: ND ${claveAcceso} autorizada por SRI pero NO persistida: ${(error as Error).message}`,
       );
       this.eventEmitter.emit('comprobante.persistencia_fallida', {
+        ...contextoEvento(emisor, opciones.referencia),
         claveAcceso,
         emisorRuc: dto.emisor.ruc,
         tipoComprobante: TipoComprobante.NOTA_DEBITO,

@@ -191,16 +191,18 @@ describe('AuthService', () => {
       email: 'newuser@test.com',
       password: 'NewPass123!',
       rol: UserRole.USER,
+      tenantId: 'tenant-uuid',
     };
 
     it('debe registrar un nuevo usuario exitosamente', async () => {
       db.queryOne
         .mockResolvedValueOnce(null) // email no existe
+        .mockResolvedValueOnce({ id: 'tenant-uuid' }) // tenant activo
         .mockResolvedValueOnce({ // INSERT RETURNING
           id: 'new-uuid',
           email: registerDto.email,
           rol: registerDto.rol,
-          tenant_id: null,
+          tenant_id: 'tenant-uuid',
         });
       (bcrypt.hash as jest.Mock).mockResolvedValueOnce('hashed-password');
 
@@ -210,32 +212,69 @@ describe('AuthService', () => {
         id: 'new-uuid',
         email: registerDto.email,
         rol: registerDto.rol,
-        tenantId: null,
+        tenantId: 'tenant-uuid',
       });
       expect(bcrypt.hash).toHaveBeenCalledWith(registerDto.password, 12);
-      expect(db.queryOne).toHaveBeenNthCalledWith(2,
+      expect(db.queryOne).toHaveBeenNthCalledWith(3,
         expect.stringContaining('INSERT INTO usuarios'),
-        [registerDto.email, 'hashed-password', registerDto.rol, null],
+        [registerDto.email, 'hashed-password', registerDto.rol, 'tenant-uuid'],
       );
     });
 
     it('debe asignar rol USER por defecto si no se especifica', async () => {
       db.queryOne
         .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ id: 'tenant-uuid' })
         .mockResolvedValueOnce({
           id: 'new-uuid',
           email: registerDto.email,
           rol: UserRole.USER,
-          tenant_id: null,
+          tenant_id: 'tenant-uuid',
         });
       (bcrypt.hash as jest.Mock).mockResolvedValueOnce('hashed-password');
 
-      await service.register({ email: registerDto.email, password: registerDto.password });
+      await service.register({
+        email: registerDto.email,
+        password: registerDto.password,
+        tenantId: 'tenant-uuid',
+      });
 
-      expect(db.queryOne).toHaveBeenNthCalledWith(2,
+      expect(db.queryOne).toHaveBeenNthCalledWith(3,
         expect.stringContaining('INSERT INTO usuarios'),
-        [registerDto.email, 'hashed-password', UserRole.USER, null],
+        [registerDto.email, 'hashed-password', UserRole.USER, 'tenant-uuid'],
       );
+    });
+
+    it.each([undefined, UserRole.USER, UserRole.ADMIN])(
+      'rechaza registrar sin tenant a un usuario con rol %s',
+      async (rol) => {
+        await expect(
+          service.register({
+            email: registerDto.email,
+            password: registerDto.password,
+            rol,
+          }),
+        ).rejects.toThrow('tenantId es requerido');
+        expect(db.queryOne).not.toHaveBeenCalled();
+      },
+    );
+
+    it('permite un SUPERADMIN sin tenant', async () => {
+      db.queryOne.mockResolvedValueOnce(null).mockResolvedValueOnce({
+        id: 'sa-uuid',
+        email: registerDto.email,
+        rol: UserRole.SUPERADMIN,
+        tenant_id: null,
+      });
+      (bcrypt.hash as jest.Mock).mockResolvedValueOnce('hashed-password');
+
+      const result = await service.register({
+        email: registerDto.email,
+        password: registerDto.password,
+        rol: UserRole.SUPERADMIN,
+      });
+
+      expect(result.tenantId).toBeNull();
     });
 
     it('debe lanzar ConflictException si el email ya existe', async () => {

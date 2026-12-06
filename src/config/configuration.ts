@@ -1,4 +1,5 @@
 import { requireEnv, optionalEnv, resolveDir } from '../common/utils/env.utils';
+import { parsePublicKey } from './public-key';
 
 export default () => ({
   // Environment
@@ -72,6 +73,24 @@ export default () => ({
     expiresIn: optionalEnv('JWT_EXPIRATION', '8h'),
   },
 
+  // API interna: autenticación del sistema clínico (servidor-a-servidor).
+  // Sin clave pública la API interna rechaza todas las llamadas.
+  serviceAuth: {
+    publicKey: parsePublicKey(optionalEnv('SERVICE_AUTH_PUBLIC_KEY', '')),
+    issuer: optionalEnv('SERVICE_AUTH_ISSUER', 'medical-api'),
+    audience: optionalEnv('SERVICE_AUTH_AUDIENCE', 'billing-api'),
+    maxTtlSeconds: parseInt(
+      optionalEnv('SERVICE_AUTH_MAX_TTL_SECONDS', '120'),
+      10,
+    ),
+  },
+
+  // Archivos estáticos sin autenticación (/pdfs, /images). Desactivado por
+  // defecto: no distingue tenants.
+  files: {
+    servePublic: optionalEnv('SERVE_PUBLIC_FILES', 'false') === 'true',
+  },
+
   // Rate Limiting
   throttler: {
     ttl: parseInt(optionalEnv('THROTTLE_TTL', '60000'), 10),
@@ -98,6 +117,8 @@ export default () => ({
     user: optionalEnv('DB_USER', 'postgres'),
     password: optionalEnv('DB_PASSWORD', ''),
     ssl: optionalEnv('DB_SSL', 'false'),
+    // Row Level Security (requiere database/migrations/002_rls.sql)
+    rls: optionalEnv('DB_RLS_ENABLED', 'false') === 'true',
   },
 
   // Redis Configuration (BullMQ + Cache)
@@ -192,6 +213,13 @@ export interface AppConfig {
     };
   };
   jwt: { secret: string; expiresIn: string };
+  serviceAuth: {
+    publicKey: string;
+    issuer: string;
+    audience: string;
+    maxTtlSeconds: number;
+  };
+  files: { servePublic: boolean };
   throttler: { ttl: number; limit: number };
   cors: { allowedOrigins: string };
   encryptionKey: string;
@@ -203,6 +231,7 @@ export interface AppConfig {
     user: string;
     password: string;
     ssl: string;
+    rls: boolean;
   };
   redis: { host: string; port: number; password: string; db: number };
   directories: {

@@ -8,6 +8,7 @@ import {
 import { Observable, tap, catchError, throwError } from 'rxjs';
 import { Request, Response } from 'express';
 import { AuditService } from '../services/audit.service';
+import type { ServiceAuthContext } from '../../modules/service-auth/service-auth.types';
 
 interface RequestUser {
   sub?: string;
@@ -45,7 +46,16 @@ export class AuditInterceptor implements NestInterceptor {
     }
 
     const startTime = Date.now();
-    const user = (request as Request & { user?: RequestUser }).user;
+    const { user, serviceAuth } = request as Request & {
+      user?: RequestUser;
+      serviceAuth?: ServiceAuthContext;
+    };
+    // El actor de una llamada de servicio no existe en `usuarios`: se anota
+    // aparte para no violar la clave foránea de la auditoría.
+    const tenantId = serviceAuth?.tenantId ?? user?.tenantId;
+    const actor = serviceAuth
+      ? { actorExterno: serviceAuth.actorId, tokenId: serviceAuth.tokenId }
+      : {};
     const url = request.url || '';
     const recurso = this.extractRecurso(url);
     const recursoId =
@@ -60,7 +70,7 @@ export class AuditInterceptor implements NestInterceptor {
         void this.auditService.log({
           usuarioId: user?.sub,
           usuarioEmail: user?.email,
-          tenantId: user?.tenantId,
+          tenantId,
           ipAddress: request.ip || request.socket?.remoteAddress,
           userAgent: request.headers['user-agent'],
           accion,
@@ -70,6 +80,7 @@ export class AuditInterceptor implements NestInterceptor {
           metadata: {
             statusCode: response.statusCode,
             path: url,
+            ...actor,
           },
           exitoso: true,
           duracionMs,
@@ -81,7 +92,7 @@ export class AuditInterceptor implements NestInterceptor {
         void this.auditService.log({
           usuarioId: user?.sub,
           usuarioEmail: user?.email,
-          tenantId: user?.tenantId,
+          tenantId,
           ipAddress: request.ip || request.socket?.remoteAddress,
           userAgent: request.headers['user-agent'],
           accion,
@@ -91,6 +102,7 @@ export class AuditInterceptor implements NestInterceptor {
           metadata: {
             path: url,
             errorName: error?.name,
+            ...actor,
           },
           exitoso: false,
           error: error?.message,
