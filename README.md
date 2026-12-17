@@ -1,4 +1,4 @@
-# API Facturación Electrónica SRI — Ecuador 🇪🇨
+# Highstack Invoicing API — Facturación Electrónica SRI Ecuador 🇪🇨
 
 > **API REST completa para emitir, firmar y gestionar comprobantes electrónicos ante el SRI Ecuador.**  
 > Facturas, Notas de Crédito/Débito, Retenciones y Guías de Remisión — en una sola integración.
@@ -120,8 +120,8 @@ La mayoría de soluciones de facturación electrónica para Ecuador son librerí
 
 ```bash
 # 1. Clonar el repositorio
-git clone https://github.com/AngeloBarzolaVillamar/open-api-facturacion-sri.git
-cd open-api-facturacion-sri
+git clone https://github.com/Highstack-Labs/highstack-invoicing-api.git
+cd highstack-invoicing-api
 
 # 2. Instalar dependencias
 npm install
@@ -483,7 +483,7 @@ Password:  Admin123!
 ## 📁 Estructura del Proyecto
 
 ```
-open-api-facturacion-sri/
+highstack-invoicing-api/
 ├── src/
 │   ├── common/
 │   │   ├── cache/            # Módulo Redis Cache
@@ -569,18 +569,19 @@ En resumen:
 Licencia **MIT** — Open Source. Libre para usar, modificar y distribuir.  
 Ver [LICENSE](./LICENSE) para más detalles.
 
+Este proyecto está basado en [Open API Facturación SRI](https://github.com/AngeloBarzolaVillamar/open-api-facturacion-sri), de Angelo Barzola Villamar, publicado bajo licencia MIT. Se conserva su aviso de copyright en el archivo [LICENSE](./LICENSE), tal como exige la licencia.
+
 ---
 
 ## 📬 Contacto
 
-- **Autor:** Angelo Michelle Barzola Villamar
-- **Correo:** [angelobarzola05@gmail.com](mailto:angelobarzola05@gmail.com)
-- **GitHub:** [AngeloBarzolaVillamar/open-api-facturacion-sri](https://github.com/AngeloBarzolaVillamar/open-api-facturacion-sri)
-- **GitLab:** [angelosecu789/api-facturacion-electronica-sri](https://gitlab.com/angelosecu789/api-facturacion-electronica-sri)
-- **Minka Gob Ec:** [angelo_barzola/api-facturacion-electronica-sri](https://minka.gob.ec/angelo_barzola/api-facturacion-electronica-sri)
+- **Mantenedor:** [Highstack Labs](https://highstacklabs.com)
+- **Correo:** [soporte@highstacklabs.com](mailto:soporte@highstacklabs.com)
+- **Seguridad:** [seguridad@highstacklabs.com](mailto:seguridad@highstacklabs.com)
+- **GitHub:** [Highstack-Labs/highstack-invoicing-api](https://github.com/Highstack-Labs/highstack-invoicing-api)
 
 ---
 
 <p align="center">
-  Hecho con ❤️ en Ecuador 🇪🇨 — Si este proyecto te ayuda, dale una ⭐ en GitHub
+  Hecho con ❤️ en Ecuador 🇪🇨 por Highstack Labs
 </p>

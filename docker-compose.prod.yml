@@ -5,7 +5,7 @@
 #
 # Recommended structure on server:
 #   /opt/
-#   ├── open-api-facturacion-sri/           ← Deploy folder
+#   ├── highstack-invoicing-api/           ← Deploy folder
 #   │   ├── docker-compose.prod.yml
 #   │   └── .env.docker
 #   └── data/                  ← Data folder (OUTSIDE deploy)
@@ -44,11 +44,11 @@ services:
         max-size: '5m'
         max-file: '3'
 
-  # ─── Open API Facturación SRI ───
-  open-api-facturacion-sri:
+  # ─── Highstack Invoicing API ───
+  highstack-invoicing-api:
     # Pull from Docker Hub
-    image: ${DOCKER_IMAGE:-angelobarzola/open-api-facturacion-sri:latest}
-    container_name: open-api-facturacion-sri
+    image: ${DOCKER_IMAGE:-ghcr.io/highstack-labs/highstack-invoicing-api:latest}
+    container_name: highstack-invoicing-api
     restart: unless-stopped
 
     # Load environment variables from file

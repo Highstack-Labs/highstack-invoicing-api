@@ -1,5 +1,5 @@
 # =================================================
-# Docker Compose - Open API Facturación SRI (Development)
+# Docker Compose - Highstack Invoicing API (Development)
 # =================================================
 # Usage: docker compose up -d --build
 #
@@ -58,12 +58,12 @@ services:
         max-size: '5m'
         max-file: '2'
 
-  # ─── Open API Facturación SRI ───
-  open-api-facturacion-sri:
+  # ─── Highstack Invoicing API ───
+  highstack-invoicing-api:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: open-api-facturacion-sri
+    container_name: highstack-invoicing-api
     restart: unless-stopped
     env_file:
       - .env.docker

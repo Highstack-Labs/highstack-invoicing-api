@@ -1,7 +1,7 @@
 {
   "info": {
     "_postman_id": "103b712a-cb2a-4bb0-9fff-d6db874c9c24",
-    "name": "SRI-EC | API",
+    "name": "Highstack Invoicing API",
     "description": "Health check y autenticación JWT.\n\nCredenciales por defecto:\n- Email: superadmin@apicore-sri-ec.com\n- Password: Admin123!\n\nRoles: SUPERADMIN, ADMIN, USER\n\nPuerto por defecto: 3001",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
     "_exporter_id": "15427023",

@@ -1,5 +1,5 @@
 # =================================================
-# Multi-stage Dockerfile for Open API Facturación SRI (NestJS)
+# Multi-stage Dockerfile for Highstack Invoicing API (NestJS)
 # =================================================
 
 # -----------------------------
@@ -48,6 +48,9 @@ COPY --from=builder /app/node_modules ./node_modules
 
 # Copy built application
 COPY --from=builder /app/dist ./dist
+
+# Licencia MIT (incluye el aviso de copyright del autor original)
+COPY --from=builder /app/LICENSE ./LICENSE
 
 # Create directories for volumes
 RUN mkdir -p /data/templates /data/pdfs /data/certs /data/xmls \
