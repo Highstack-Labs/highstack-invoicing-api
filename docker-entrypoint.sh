@@ -1,6 +1,6 @@
 #!/bin/sh
 # =================================================
-# Docker Entrypoint — Open API Facturación SRI
+# Docker Entrypoint — Highstack Invoicing API
 # =================================================
 # Fixes bind-mount permissions then drops to appuser.
 # Standard pattern for non-root containers with host volumes.

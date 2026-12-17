@@ -1,7 +1,8 @@
-# Guía de Contribución — Open API Facturación Electrónica SRI
+# Guía de Contribución — Highstack Invoicing API
 
 ¡Gracias por tu interés en contribuir a este proyecto! 🎉  
-Este es un software público del Ecuador publicado en [Minka Gob Ec](https://minka.gob.ec/angelo_barzola/api-facturacion-electronica-sri) y toda colaboración es bienvenida.
+Este proyecto es mantenido por [Highstack Labs](https://highstacklabs.com) en [GitHub](https://github.com/Highstack-Labs/highstack-invoicing-api) y toda colaboración es bienvenida.
+Está basado en [Open API Facturación SRI](https://github.com/AngeloBarzolaVillamar/open-api-facturacion-sri), de Angelo Barzola Villamar, publicado bajo licencia MIT.
 
 ---
 
@@ -36,13 +37,13 @@ Hay varias formas de colaborar con el proyecto:
 
 | Tipo de Contribución | Cómo hacerlo |
 |----------------------|-------------|
-| 🐛 Reportar un bug | Abre un [Issue](https://minka.gob.ec/angelo_barzola/api-facturacion-electronica-sri/-/issues) |
+| 🐛 Reportar un bug | Abre un [Issue](https://github.com/Highstack-Labs/highstack-invoicing-api/issues) |
 | 💡 Proponer una mejora | Abre un Issue con la etiqueta `enhancement` |
-| 🔧 Corregir un bug | Crea un Merge Request (MR) |
-| ✨ Añadir una funcionalidad | Crea un MR (discútelo primero en un Issue) |
-| 📖 Mejorar documentación | Crea un MR con los cambios en `docs/` o `README.md` |
+| 🔧 Corregir un bug | Crea un Pull Request (PR) |
+| ✨ Añadir una funcionalidad | Crea un PR (discútelo primero en un Issue) |
+| 📖 Mejorar documentación | Crea un PR con los cambios en `docs/` o `README.md` |
 | 🌍 Traducir documentación | Abre un Issue para coordinar |
-| 🧪 Añadir tests | Crea un MR con nuevos tests en `test/` o `*.spec.ts` |
+| 🧪 Añadir tests | Crea un PR con nuevos tests en `test/` o `*.spec.ts` |
 
 ---
 
@@ -60,12 +61,12 @@ Hay varias formas de colaborar con el proyecto:
 ### Pasos para empezar
 
 ```bash
-# 1. Haz fork del repositorio en Minka Gob Ec y clona tu fork
-git clone https://minka.gob.ec/<tu-usuario>/api-facturacion-electronica-sri.git
-cd api-facturacion-electronica-sri
+# 1. Haz fork del repositorio en GitHub y clona tu fork
+git clone https://github.com/<tu-usuario>/highstack-invoicing-api.git
+cd highstack-invoicing-api
 
 # 2. Añade el repositorio original como upstream
-git remote add upstream https://minka.gob.ec/angelo_barzola/api-facturacion-electronica-sri.git
+git remote add upstream https://github.com/Highstack-Labs/highstack-invoicing-api.git
 
 # 3. Instala las dependencias
 npm install
@@ -139,10 +140,10 @@ git commit -m "feat(sri): add liquidacion-compra endpoint type 03"
 # 6. Sube tu rama a tu fork
 git push origin feature/emision-liquidacion-compra
 
-# 7. Abre un Merge Request en Minka desde tu fork al repositorio principal
+# 7. Abre un Pull Request en GitHub desde tu fork al repositorio principal
 ```
 
-### Criterios para que un MR sea aceptado
+### Criterios para que un PR sea aceptado
 
 - [ ] El código compila sin errores (`npm run build`)
 - [ ] El linter no reporta errores (`npm run lint`)
@@ -242,7 +243,7 @@ Puedes configurar tu editor para que lo haga automáticamente al guardar.
 - **No subas archivos `.env`** — están en el `.gitignore`.
 - **No subas certificados `.p12`** — mantenlos fuera del repositorio.
 - **No expongas claves privadas** en logs ni en respuestas HTTP.
-- Si detectas una vulnerabilidad de seguridad, **no abras un Issue público** — escribe directamente a [angelobarzola05@gmail.com](mailto:angelobarzola05@gmail.com).
+- Si detectas una vulnerabilidad de seguridad, **no abras un Issue público** — escribe directamente a [seguridad@highstacklabs.com](mailto:seguridad@highstacklabs.com).
 
 ---
 
@@ -300,7 +301,7 @@ describe('ClaveAccesoService', () => {
 
 Antes de abrir un Issue, por favor:
 
-1. **Verifica** que el bug no ha sido ya reportado en los [Issues existentes](https://minka.gob.ec/angelo_barzola/api-facturacion-electronica-sri/-/issues).
+1. **Verifica** que el bug no ha sido ya reportado en los [Issues existentes](https://github.com/Highstack-Labs/highstack-invoicing-api/issues).
 2. **Reproduce** el bug con la versión más reciente del proyecto.
 3. **Abre un Issue** usando la plantilla:
 
@@ -358,9 +359,10 @@ Pega aquí los logs del contenedor (sin datos sensibles)
 
 Si tienes dudas sobre cómo contribuir o quieres coordinar antes de empezar:
 
-- **Autor:** Angelo Michelle Barzola Villamar
-- **Correo:** [angelobarzola05@gmail.com](mailto:angelobarzola05@gmail.com)
-- **Issues:** [Minka Gob Ec — Issues](https://minka.gob.ec/angelo_barzola/api-facturacion-electronica-sri/-/issues)
+- **Mantenedor:** [Highstack Labs](https://highstacklabs.com)
+- **Correo:** [soporte@highstacklabs.com](mailto:soporte@highstacklabs.com)
+- **Seguridad:** [seguridad@highstacklabs.com](mailto:seguridad@highstacklabs.com)
+- **Issues:** [GitHub — Issues](https://github.com/Highstack-Labs/highstack-invoicing-api/issues)
 
 ---
 

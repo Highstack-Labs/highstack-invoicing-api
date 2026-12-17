@@ -1,4 +1,4 @@
-# Documentación del Proyecto — Open API Facturación SRI
+# Documentación del Proyecto — Highstack Invoicing API
 
 Este directorio contiene la documentación técnica completa del sistema de facturación electrónica para Ecuador (SRI).
 

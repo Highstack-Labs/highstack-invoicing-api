@@ -1,4 +1,4 @@
-# 🚀 Guía de Despliegue - Open API Facturación SRI
+# 🚀 Guía de Despliegue - Highstack Invoicing API
 
 ## Índice
 
@@ -24,8 +24,8 @@
   ─────────────────                     ─────────────────────
 
   ┌─────────────────┐                   ┌─────────────────────┐
-  │  Código Fuente  │                   │   /opt/open-api-facturacion-sri  │
-  │  open-api-facturacion-sri/   │                   │                     │
+  │  Código Fuente  │                   │   /opt/highstack-invoicing-api  │
+  │  highstack-invoicing-api/   │                   │                     │
   │                 │                   │  docker-compose.yml │
   │  npm run        │                   │  templates/         │
   │  docker:push    │                   │  pdfs/              │
@@ -33,10 +33,10 @@
            │                            └──────────┬──────────┘
            ▼                                       │
   ┌─────────────────┐                              │
-  │   Docker Hub    │◄─────────────────────────────┘
-  │                 │    docker compose pull
-  │  angelobarzola/ │
-  │  open-api-facturacion-sri    │
+  │      GHCR       │◄─────────────────────────────┘
+  │ (ghcr.io)       │    docker compose pull
+  │ highstack-labs/ │
+  │ highstack-invoicing-api │
   └─────────────────┘
 ```
 
@@ -57,7 +57,7 @@ Internet → Nginx (80/443) → Docker (3001) → NestJS App
 - Docker Engine 24+
 - Docker Compose v2+
 - Nginx (para proxy reverso)
-- Acceso a Docker Hub (login para repositorio privado)
+- Acceso a GitHub Container Registry (`ghcr.io`) con un token de GitHub con permiso `read:packages`
 
 ### Verificar instalación:
 
@@ -75,17 +75,17 @@ nginx -v
 
 ```bash
 # Crear directorio principal
-sudo mkdir -p /opt/open-api-facturacion-sri
-sudo chown $USER:$USER /opt/open-api-facturacion-sri
-cd /opt/open-api-facturacion-sri
+sudo mkdir -p /opt/highstack-invoicing-api
+sudo chown $USER:$USER /opt/highstack-invoicing-api
+cd /opt/highstack-invoicing-api
 ```
 
-### Paso 2: Login a Docker Hub
+### Paso 2: Login a GitHub Container Registry
 
 ```bash
-docker login
-# Usuario: angelobarzola
-# Password: [tu contraseña de Docker Hub]
+docker login ghcr.io
+# Usuario: [tu usuario de GitHub]
+# Password: [token de GitHub con permiso read:packages]
 ```
 
 ### Paso 3: Crear docker-compose.prod.yml
@@ -93,9 +93,9 @@ docker login
 ```bash
 cat > docker-compose.prod.yml << 'EOF'
 services:
-  open-api-facturacion-sri:
-    image: angelobarzola/open-api-facturacion-sri:latest
-    container_name: open-api-facturacion-sri
+  highstack-invoicing-api:
+    image: ghcr.io/highstack-labs/highstack-invoicing-api:latest
+    container_name: highstack-invoicing-api
     restart: unless-stopped
     env_file:
       - .env.docker
@@ -164,7 +164,7 @@ curl http://localhost:3001/status
 ### Crear archivo de configuración
 
 ```bash
-sudo nano /etc/nginx/sites-available/open-api-facturacion-sri
+sudo nano /etc/nginx/sites-available/highstack-invoicing-api
 ```
 
 ### Contenido (ajustar dominio):
@@ -199,7 +199,7 @@ server {
 ### Habilitar y recargar:
 
 ```bash
-sudo ln -s /etc/nginx/sites-available/open-api-facturacion-sri /etc/nginx/sites-enabled/
+sudo ln -s /etc/nginx/sites-available/highstack-invoicing-api /etc/nginx/sites-enabled/
 sudo nginx -t
 sudo systemctl reload nginx
 ```
@@ -219,7 +219,7 @@ npm run docker:push
 ### En el servidor:
 
 ```bash
-cd /opt/open-api-facturacion-sri
+cd /opt/highstack-invoicing-api
 
 # Descargar nueva versión
 docker compose -f docker-compose.prod.yml pull
@@ -274,8 +274,8 @@ docker compose -f docker-compose.prod.yml logs -f
 
 | Comando                          | Descripción                |
 | -------------------------------- | -------------------------- |
-| `docker exec -it open-api-facturacion-sri sh` | Entrar al contenedor       |
-| `docker stats open-api-facturacion-sri`       | Ver uso de recursos        |
+| `docker exec -it highstack-invoicing-api sh` | Entrar al contenedor       |
+| `docker stats highstack-invoicing-api`       | Ver uso de recursos        |
 | `docker system prune -a`         | Limpiar imágenes no usadas |
 
 ---
@@ -321,7 +321,7 @@ docker compose -f docker-compose.prod.yml up -d
 ## Estructura Final en Servidor
 
 ```
-/opt/open-api-facturacion-sri/
+/opt/highstack-invoicing-api/
 ├── docker-compose.prod.yml    # Configuración de Docker
 ├── .env.docker                # Variables de entorno
 ├── templates/                  # Archivos de plantillas

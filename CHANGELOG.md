@@ -1,6 +1,8 @@
 # Changelog
 
-Todos los cambios notables del proyecto **Open API Facturación Electrónica SRI** se documentan en este archivo.
+Todos los cambios notables del proyecto **Highstack Invoicing API** se documentan en este archivo.
+
+> Las versiones hasta la 1.0.0 corresponden al proyecto original **Open API Facturación Electrónica SRI**, de Angelo Barzola Villamar (licencia MIT), sobre el que se basa este repositorio.
 
 Este formato sigue el estándar [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto adhiere al [Versionado Semántico](https://semver.org/lang/es/).
 
@@ -217,8 +219,9 @@ Este formato sigue el estándar [Keep a Changelog](https://keepachangelog.com/es
 
 ## Autores
 
-- **Angelo Michelle Barzola Villamar** — [angelobarzola05@gmail.com](mailto:angelobarzola05@gmail.com)
+- **Highstack Labs** — mantenedor actual ([soporte@highstacklabs.com](mailto:soporte@highstacklabs.com))
+- **Angelo Michelle Barzola Villamar** — autor del proyecto original (v1.0.0)
 
 ## Repositorio
 
-[https://minka.gob.ec/angelo_barzola/api-facturacion-electronica-sri](https://minka.gob.ec/angelo_barzola/api-facturacion-electronica-sri)
+[https://github.com/Highstack-Labs/highstack-invoicing-api](https://github.com/Highstack-Labs/highstack-invoicing-api)

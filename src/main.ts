@@ -55,10 +55,10 @@ async function bootstrap() {
   // ===== FILTRO DE EXCEPCIONES GLOBAL =====
   app.useGlobalFilters(new AllExceptionsFilter());
 
-  // ===== SWAGGER — Open API Facturación SRI =====
+  // ===== SWAGGER — Highstack Invoicing API =====
   if (nodeEnv !== 'production') {
     const swaggerConfig = new DocumentBuilder()
-    .setTitle('Open API Facturación SRI')
+    .setTitle('Highstack Invoicing API')
     .setDescription(
       `## API Enterprise de Facturación Electrónica para el SRI Ecuador
 
@@ -159,7 +159,7 @@ Todos los endpoints requieren un token JWT.
 
   logger.log(`
 =======================================================
-  Open API Facturación SRI — Facturación Electrónica Ecuador
+  Highstack Invoicing API — Facturación Electrónica Ecuador
 =======================================================
   Entorno:    ${nodeEnv.toUpperCase()}
   Env File:   ${envFile}
