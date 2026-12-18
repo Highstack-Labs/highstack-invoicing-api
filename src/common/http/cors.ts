@@ -1,6 +1,7 @@
+import { ForbiddenException } from '@nestjs/common';
+
 export interface CorsSettings {
   allowedOrigins: string[];
-  nodeEnv: string;
 }
 
 export interface CorsRequest {
@@ -29,9 +30,17 @@ const HEADERS = [
 /**
  * Política CORS por petición.
  *
+ * CORS no autentica: solo indica al navegador si puede leer la respuesta.
+ * El control de acceso real lo hacen el JWT y los tokens de servicio.
+ *
  * - API interna (`/internal/`): solo servidor-a-servidor, es decir SIN cabecera
- *   Origin. Una petición de navegador se rechaza.
- * - Resto: orígenes permitidos; en producción se exige Origin.
+ *   Origin. Una petición de navegador se rechaza con 403.
+ * - Resto:
+ *   - Sin Origin (curl, healthchecks, integraciones servidor-a-servidor): se
+ *     atiende sin cabeceras CORS, en cualquier entorno.
+ *   - Origen permitido: se atiende con cabeceras CORS.
+ *   - Origen no permitido: se atiende sin cabeceras CORS; el navegador bloquea
+ *     la respuesta (y la petición, si requiere preflight).
  */
 export function corsOptionsDelegate(settings: CorsSettings) {
   return (
@@ -49,22 +58,15 @@ export function corsOptionsDelegate(settings: CorsSettings) {
     if (internal) {
       if (origin) {
         return callback(
-          new Error('CORS: la API interna no admite llamadas desde navegador'),
+          new ForbiddenException(
+            'CORS: la API interna no admite llamadas desde navegador',
+          ),
         );
       }
       return callback(null, { ...base, origin: false });
     }
 
-    if (!origin) {
-      if (settings.nodeEnv === 'production') {
-        return callback(new Error('CORS: Origin requerido en producción'));
-      }
-      return callback(null, { ...base, origin: false });
-    }
-
-    if (settings.allowedOrigins.includes(origin)) {
-      return callback(null, { ...base, origin: true });
-    }
-    return callback(new Error('CORS: Origen no permitido'));
+    const allowed = !!origin && settings.allowedOrigins.includes(origin);
+    return callback(null, { ...base, origin: allowed });
   };
 }

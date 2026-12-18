@@ -1,4 +1,9 @@
-import { Controller, ExecutionContext, Get } from '@nestjs/common';
+import {
+  Controller,
+  ExecutionContext,
+  ForbiddenException,
+  Get,
+} from '@nestjs/common';
 import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { Reflector } from '@nestjs/core';
 import { ThrottlerGuard } from '@nestjs/throttler';
@@ -12,7 +17,7 @@ import {
 } from './service-auth.constants';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { parsePublicKey } from '../../config/public-key';
-import { corsOptionsDelegate } from '../../common/http/cors';
+import { corsOptionsDelegate, CorsResult } from '../../common/http/cors';
 import { InternalBillingController } from '../internal-api/internal-billing.controller';
 import { InternalConfigController } from '../internal-api/internal-config.controller';
 
@@ -181,9 +186,11 @@ describe('parsePublicKey', () => {
 });
 
 describe('CORS', () => {
-  const evaluate = (nodeEnv: string, url: string, origin?: string) => {
-    let result: { error: Error | null; options?: any } = { error: null };
-    corsOptionsDelegate({ nodeEnv, allowedOrigins: ['https://app.ec'] })(
+  const evaluate = (url: string, origin?: string) => {
+    let result: { error: Error | null; options?: CorsResult } = {
+      error: null,
+    };
+    corsOptionsDelegate({ allowedOrigins: ['https://app.ec'] })(
       { url, headers: { origin } },
       (error, options) => (result = { error, options }),
     );
@@ -191,59 +198,53 @@ describe('CORS', () => {
   };
 
   describe('API interna', () => {
-    it.each(['production', 'development'])(
-      'acepta llamadas servidor-a-servidor sin Origin (%s)',
-      (env) => {
-        const r = evaluate(env, '/internal/v1/facturas');
-        expect(r.error).toBeNull();
-        expect(r.options.origin).toBe(false);
-      },
-    );
+    it('acepta llamadas servidor-a-servidor sin Origin', () => {
+      const r = evaluate('/internal/v1/facturas');
+      expect(r.error).toBeNull();
+      expect(r.options?.origin).toBe(false);
+    });
 
     it.each(['https://app.ec', 'https://malo.ec'])(
-      'rechaza llamadas desde navegador (%s)',
+      'rechaza llamadas desde navegador con 403 (%s)',
       (origin) => {
-        expect(
-          evaluate('production', '/internal/v1/facturas', origin).error,
-        ).toBeInstanceOf(Error);
+        const { error } = evaluate('/internal/v1/facturas', origin);
+        expect(error).toBeInstanceOf(ForbiddenException);
+        expect((error as ForbiddenException).getStatus()).toBe(403);
       },
     );
 
     it('permite declarar la cabecera Idempotency-Key', () => {
       expect(
-        evaluate('production', '/internal/v1/facturas').options.allowedHeaders,
+        evaluate('/internal/v1/facturas').options?.allowedHeaders,
       ).toContain('Idempotency-Key');
     });
   });
 
   describe('rutas públicas', () => {
-    it('producción exige Origin', () => {
-      expect(
-        evaluate('production', '/sri/comprobantes').error?.message,
-      ).toContain('Origin requerido');
+    it('admite peticiones sin Origin (curl, healthchecks, servidor-a-servidor)', () => {
+      for (const url of ['/status', '/sri/comprobantes']) {
+        const r = evaluate(url);
+        expect(r.error).toBeNull();
+        expect(r.options?.origin).toBe(false);
+      }
     });
 
-    it('desarrollo admite sin Origin', () => {
-      expect(evaluate('development', '/sri/comprobantes').error).toBeNull();
+    it('admite un origen permitido con cabeceras CORS', () => {
+      const r = evaluate('/sri/comprobantes', 'https://app.ec');
+      expect(r.error).toBeNull();
+      expect(r.options?.origin).toBe(true);
     });
 
-    it('admite un origen permitido', () => {
-      expect(
-        evaluate('production', '/sri/comprobantes', 'https://app.ec').options
-          .origin,
-      ).toBe(true);
-    });
-
-    it('rechaza un origen no permitido', () => {
-      expect(
-        evaluate('development', '/sri/comprobantes', 'https://malo.ec').error,
-      ).toBeInstanceOf(Error);
+    it('un origen no permitido no lanza error y no recibe cabeceras CORS', () => {
+      const r = evaluate('/sri/comprobantes', 'https://malo.ec');
+      expect(r.error).toBeNull();
+      expect(r.options?.origin).toBe(false);
     });
 
     it('una ruta que solo contiene "internal" no se trata como interna', () => {
-      expect(
-        evaluate('production', '/sri/x?next=/internal/').error,
-      ).toBeInstanceOf(Error);
+      const r = evaluate('/sri/x?next=/internal/', 'https://app.ec');
+      expect(r.error).toBeNull();
+      expect(r.options?.origin).toBe(true);
     });
   });
 });
