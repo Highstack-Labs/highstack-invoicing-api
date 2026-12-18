@@ -41,7 +41,7 @@ async function bootstrap() {
   );
   const allowedOrigins = allowedOriginsStr.split(',').map((o) => o.trim());
 
-  app.enableCors(corsOptionsDelegate({ allowedOrigins, nodeEnv }));
+  app.enableCors(corsOptionsDelegate({ allowedOrigins }));
 
   // ===== VALIDACIÓN GLOBAL =====
   app.useGlobalPipes(
